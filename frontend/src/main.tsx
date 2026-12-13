@@ -7,6 +7,7 @@ import { DemoBar } from "./components/DemoBar";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/ui";
 import { MetaProvider } from "./meta";
+import AnalyticsPage from "./pages/Analytics";
 import AskPage from "./pages/Ask";
 import { ClassesPage, ClassView } from "./pages/Classes";
 import Home from "./pages/Home";
@@ -27,6 +28,7 @@ function App() {
       <Layout banner={DEMO ? <DemoBar /> : undefined}>
         <Routes>
           <Route path="/" element={<Home />} />
+          {me.role !== "parent" && <Route path="/analytics" element={<AnalyticsPage />} />}
           {me.role !== "parent" && <Route path="/classes" element={<ClassesPage />} />}
           {me.role !== "parent" && <Route path="/classes/:id" element={<ClassView />} />}
           {me.role !== "parent" && <Route path="/students" element={<StudentsPage />} />}

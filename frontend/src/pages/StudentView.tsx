@@ -74,7 +74,7 @@ export default function StudentView() {
                 const t = data.trends.find((x: any) => x.subject_code === sub.code);
                 return (
                   <tr key={sub.code} className="click" onClick={() => setFocus(focus === sub.code ? null : sub.code)}
-                    style={focus === sub.code ? { background: "#fdf8ec" } : undefined}>
+                    style={focus === sub.code ? { background: "#eef5fe" } : undefined}>
                     <td><b>{sub.name}</b></td>
                     {allExams.map((e) => {
                       const m = cell(sub.code, e);
@@ -107,6 +107,11 @@ export default function StudentView() {
           </table>
         </div>
       </Card>
+      {data.teachers && data.teachers.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <TeachersCard rows={data.teachers} trends={data.trends} admin={me?.role === "admin"} section={s.section_id} />
+        </div>
+      )}
       {edits.data && edits.data.length > 0 && (
         <div style={{ marginTop: 16 }}>
           <Card title="Corrections" sub="Every change to a mark is kept">
@@ -156,5 +161,54 @@ function EditModal({ t, adm, name, onClose, onSaved }: { t: EditTarget; adm: str
           <button className="btn primary" disabled={busy || !value.trim()} onClick={save}>{busy ? "Saving…" : "Save"}</button></div>
       </div>
     </div>
+  );
+}
+
+/** Who teaches this student each subject. The principal and correspondent also see how each teacher's classes are doing. */
+function TeachersCard({ rows, trends, admin, section }: { rows: any[]; trends: any[]; admin: boolean; section: string }) {
+  const mine = (code: string) => trends.find((t: any) => t.subject_code === code)?.latest_pct ?? null;
+  if (!admin) {
+    return (
+      <Card title="Subject teachers" sub={`Who teaches ${section} each subject`}>
+        <div className="grid g3" style={{ gap: 8 }}>
+          {rows.map((r) => (
+            <div className="list-row" key={r.subject_code} style={{ borderBottom: 0 }}>
+              <span><span className="muted small">{r.subject_name}</span><br /><b>{r.teacher ?? "Not assigned"}</b></span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  }
+  const of = rows.find((r) => r.of)?.of;
+  return (
+    <Card title="Subject teachers" sub={`Facts only, from ${rows[0]?.exam_code ? examName(rows[0].exam_code) : "the latest exam"}. Rank is across all ${of ?? ""} teachers, weighing how their classes compare with other sections of the same subject and how much they improved since the last exam.`}>
+      <div className="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Subject</th><th>Teacher</th><th className="num">This student</th><th className="num">{section} average</th>
+            <th className="num">vs other sections</th><th className="num">Teacher's average</th><th className="num">Teacher's pass rate</th>
+            <th className="num">Change since last exam</th><th className="num">Rank</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.subject_code}>
+                <td><b>{r.subject_name}</b></td>
+                <td>{r.teacher ?? <span className="muted">Not assigned</span>}</td>
+                <td className="num">{fmtPct(mine(r.subject_code), 0)}</td>
+                <td className="num">{fmtPct(r.class_avg_pct)}</td>
+                <td className="num">{r.class_vs_peers === null || r.class_vs_peers === undefined ? "–" : Math.abs(r.class_vs_peers) < 0.05 ? <span className="muted">level</span> :
+                  <span className={r.class_vs_peers > 0 ? "delta-up" : "delta-down"}>{r.class_vs_peers > 0 ? "+" : "−"}{Math.abs(r.class_vs_peers).toFixed(1)}</span>}</td>
+                <td className="num">{fmtPct(r.teacher_avg_pct)}</td>
+                <td className="num">{fmtPct(r.teacher_pass_rate, 0)}</td>
+                <td className="num">{r.teacher_change === null || r.teacher_change === undefined ? "–" :
+                  <span className={r.teacher_change >= 0 ? "delta-up" : "delta-down"}>{r.teacher_change >= 0 ? "+" : "−"}{Math.abs(r.teacher_change).toFixed(1)}</span>}</td>
+                <td className="num">{r.rank ? <span className="teacher-rank">{r.rank}<small>/ {r.of}</small></span> : "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

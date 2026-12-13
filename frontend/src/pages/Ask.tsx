@@ -7,7 +7,7 @@ import { PageHead } from "../components/ui";
 interface Msg { who: "me" | "dune"; text: string; rows?: any[] }
 
 const SUGGEST = {
-  admin: ["Who needs attention in Maths?", "Top students in 12-A", "Pass rate in Physics", "Who dropped since the last exam?", "Who was absent in Quarterly?"],
+  admin: ["Which teachers are doing best?", "Which teachers need support?", "How is Mr. M. Ganesh doing?", "Who needs attention in Maths?", "Top students in 12-A", "Pass rate in Physics", "Who dropped since the last exam?", "Who was absent in Quarterly?"],
   teacher: ["Who needs attention?", "Who dropped since the last exam?", "Top students in my classes", "Who was absent?"],
   parent: ["How is my child doing?", "How are the marks in Maths?", "Which subjects need attention?"],
 };
@@ -60,7 +60,7 @@ export default function AskPage() {
           {busy && <div className="bubble dune muted">Thinking…</div>}
           <div ref={end} />
         </div>
-        <div className="suggest">{SUGGEST[me?.role ?? "admin"].map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
+        <div className="suggest">{SUGGEST[me?.role ?? "admin"].map((s) => <button key={s} className={/teacher|Ganesh/.test(s) ? "feature" : ""} onClick={() => ask(s)}>{s}</button>)}</div>
         <form className="ask-form" onSubmit={submit}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a question…" />
           <button className="btn primary" disabled={busy || !q.trim()}>Ask</button>

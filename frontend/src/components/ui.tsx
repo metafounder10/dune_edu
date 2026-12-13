@@ -20,7 +20,7 @@ export function Card({ title, sub, right, children, className = "" }:
   );
 }
 
-export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "accent" | "warn" }) {
+export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "accent" | "warn" | "good" }) {
   return (
     <div className={`card kpi ${tone ?? ""}`}>
       <span className="label">{label}</span>
@@ -89,4 +89,52 @@ export function Attendance({ a }: { a: string }) {
   };
   const [label, tone] = map[a] ?? [a, "gray"];
   return <span className={`chip ${tone}`}>{label}</span>;
+}
+
+export interface AttentionItem {
+  admission_no: string; student_name: string; section_id: string; score: number;
+  level: "urgent" | "high" | "watch"; subjects: string[]; reason: string;
+}
+
+const LEVEL_LABEL = { urgent: "Urgent", high: "High", watch: "Watch" } as const;
+
+export function Level({ level }: { level: AttentionItem["level"] }) {
+  return <span className={`level ${level}`}><i />{LEVEL_LABEL[level]}</span>;
+}
+
+/** Ranked list of students who need attention, each with a one-line reason. Click opens the student. */
+export function AttentionPanel({ items, sub, onOpen }: { items: AttentionItem[]; sub: string; onOpen: (adm: string) => void }) {
+  const urgent = items.filter((i) => i.level === "urgent").length;
+  return (
+    <aside className="rail">
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>Needs attention</h2>
+            <small>{items.length === 0 ? sub : `${items.length} student${items.length > 1 ? "s" : ""}${urgent ? `, ${urgent} urgent` : ""} · ${sub}`}</small>
+          </div>
+        </div>
+        <div className="rail-list">
+          {items.length === 0 && <div className="empty">No one needs attention right now.</div>}
+          {items.map((a, i) => (
+            <div className="att-row" key={a.admission_no} onClick={() => onOpen(a.admission_no)} role="button" tabIndex={0}
+              onKeyDown={(e) => e.key === "Enter" && onOpen(a.admission_no)}>
+              <span className="rank">{i + 1}</span>
+              <div>
+                <div className="top"><span><b>{a.student_name}</b><span className="sec">{a.section_id}</span></span><Level level={a.level} /></div>
+                <div className="why">{a.reason}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </aside>
+  );
+}
+
+export function Delta({ v, unit = " pts", since }: { v: number | null | undefined; unit?: string; since?: string }) {
+  if (v === null || v === undefined) return <span className="muted">no earlier exam</span>;
+  const r = Math.round(v * 10) / 10;
+  if (r === 0) return <span className="muted">no change{since ? ` since ${since}` : ""}</span>;
+  return <span className={r > 0 ? "delta-up" : "delta-down"}>{r > 0 ? "▲" : "▼"} {Math.abs(r).toFixed(1)}{unit}{since ? <span className="muted" style={{ fontWeight: 400 }}> since {since}</span> : null}</span>;
 }

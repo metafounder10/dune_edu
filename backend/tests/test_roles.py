@@ -10,15 +10,23 @@ def test_login_and_wrong_password(client):
 
 def test_admin_home_is_whole_school(client):
     h = client.get("/api/home", headers=login(client, "correspondent")).json()
-    assert h["kind"] == "school" and len(h["overview"]["sections"]) == 8 and h["uploads"]
+    assert h["kind"] == "school" and len(h["analytics"]["by_section"]) == 8 and h["summary"]
+    assert len(h["analytics"]["kpis"]) and all(a["reason"] for a in h["attention"])
 
 
 def test_teacher_home_is_own_classes(client):
-    h = client.get("/api/home", headers=login(client, "ganesh")).json()   # Maths, 11-A 11-B 12-A 12-B
+    h = client.get("/api/home", headers=login(client, "ganesh")).json()   # Maths, 11-A 12-A 12-B
     assert h["kind"] == "teacher"
-    assert {c["section_id"] for c in h["classes"]} == {"11-A", "11-B", "12-A", "12-B"}
-    assert all(s["subject_code"] == "MATHS" for c in h["classes"] for s in c["subjects"])
-    assert all(r["subject_code"] == "MATHS" for r in h["at_risk"])
+    assert {c["section_id"] for c in h["classes"]} == {"11-A", "12-A", "12-B"}
+    assert all(c["subject_code"] == "MATHS" for c in h["classes"])
+    assert [s["subject_code"] for s in h["analytics"]["by_subject"]] == ["MATHS"]
+    assert all(a["subjects"] == ["Mathematics"] for a in h["attention"])
+
+
+def test_parent_has_no_analytics(client):
+    hdr = login(client, "parent1")
+    assert client.get("/api/analytics", headers=hdr).status_code == 403
+    assert client.get("/api/attention", headers=hdr).status_code == 403
 
 
 def test_teacher_cannot_open_other_class(client):

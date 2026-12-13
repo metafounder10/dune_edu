@@ -86,30 +86,94 @@ def get_meta(user: User = Depends(current_user)) -> dict:
                             if sc["role"] == "admin" or a["section_id"] in {s["section_id"] for s in sections}]}
 
 
+def _pct(v) -> str:
+    return "n/a" if v is None else f"{v:.1f}".rstrip("0").rstrip(".")
+
+
+def _exam(code: str | None) -> str:
+    return next((e["name"] for e in meta()["exams"] if e["exam_code"] == code), code or "")
+
+
+def _summary(a: dict, att: list[dict], whose: str, passed_what: str = "every subject") -> list[str]:
+    """A few plain sentences on what matters, written from the same numbers as the charts."""
+    k = a["kpis"]
+    if not k.get("students"):
+        return ["No results loaded yet."]
+    out = []
+    line = f"{_exam(a['exam_code'])}: {whose} average is {_pct(k['avg_pct'])}%"
+    if k.get("avg_change") is not None:
+        ch = k["avg_change"]
+        line += (f", {'up' if ch > 0 else 'down'} {_pct(abs(ch))} points since {_exam(k['prev_exam'])}"
+                 if abs(ch) >= 0.05 else f", level with {_exam(k['prev_exam'])}")
+    out.append(line + ".")
+    passed = round((k["pass_rate"] or 0) * k["students"] / 100)
+    out.append(f"{passed} of {k['students']} students passed {passed_what} ({_pct(k['pass_rate'])}%).")
+    subs = a["by_subject"]
+    if len(subs) > 1:
+        out.append(f"Strongest subject is {subs[0]['subject_name']} at {_pct(subs[0]['avg_pct'])}%, "
+                   f"weakest is {subs[-1]['subject_name']} at {_pct(subs[-1]['avg_pct'])}%.")
+    secs = sorted([s for s in a["by_section"] if s["avg_pct"] is not None], key=lambda s: -s["avg_pct"])
+    if len(secs) > 1:
+        out.append(f"{secs[0]['section_id']} leads at {_pct(secs[0]['avg_pct'])}%, "
+                   f"{secs[-1]['section_id']} is lowest at {_pct(secs[-1]['avg_pct'])}%.")
+    urgent = sum(1 for x in att if x["level"] == "urgent")
+    if att:
+        out.append(f"{len(att)} student{'s need' if len(att) != 1 else ' needs'} attention"
+                   + (f", {urgent} of them urgently." if urgent else "."))
+    else:
+        out.append("No student needs attention right now.")
+    return out
+
+
+def _subjects_phrase(user: User) -> str:
+    names = {s["subject_code"]: s["name"] for s in meta()["subjects"]}
+    subs = sorted({names.get(a["subject_code"], a["subject_code"]) for a in teacher_assignments(user)})
+    return subs[0] if len(subs) == 1 else "all your subjects"
+
+
 @app.get("/api/home")
 def home(exam: str | None = None, user: User = Depends(current_user)) -> dict:
     """What each person sees first: the whole school, their own classes, or their own ward(s)."""
-    if user.role == "admin":
-        ov = dune.post("/overview", _body(user, exam=exam))
-        risk = dune.post("/at-risk", _body(user))
-        uploads = dune.get("/batches", limit=6)
-        return {"kind": "school", "overview": ov, "at_risk": risk[:12], "at_risk_total": len(risk),
-                "uploads": uploads}
-    if user.role == "teacher":
-        ov = dune.post("/overview", _body(user, exam=exam))
-        mine = teacher_assignments(user)
-        classes = []
-        for sec in sorted({a["section_id"] for a in mine}):
-            d = dune.post(f"/sections/{sec}", _body(user, exam=exam))
-            my_subjects = {a["subject_code"] for a in mine if a["section_id"] == sec}
-            classes.append({"section_id": sec, "students": len(d["students"]),
-                            "subjects": [s for s in d["subjects"] if s["subject_code"] in my_subjects],
-                            "at_risk": sum(1 for s in d["students"] if s["risk_subjects"])})
-        risk = [r for r in dune.post("/at-risk", _body(user))
-                if [r["section_id"], r["subject_code"]] in scope_for(user)["teaches"]]
-        return {"kind": "teacher", "overview": ov, "classes": classes, "at_risk": risk}
+    if user.role in ("admin", "teacher"):
+        teacher = user.role == "teacher"
+        a = dune.post("/analytics", _body(user, exam=exam, teaching_only=teacher or None))
+        att = dune.post("/attention", _body(user))
+        out = {"kind": "teacher" if teacher else "school", "analytics": a, "attention": att,
+               "summary": _summary(a, att, "your classes'" if teacher else "the school",
+                                   _subjects_phrase(user) if teacher else "every subject")}
+        if teacher:
+            mine = teacher_assignments(user)
+            classes = []
+            for sec in sorted({x["section_id"] for x in mine}):
+                d = dune.post(f"/sections/{sec}", _body(user, exam=exam))
+                my_subjects = {x["subject_code"] for x in mine if x["section_id"] == sec}
+                for s in d["subjects"]:
+                    if s["subject_code"] in my_subjects:
+                        classes.append({"section_id": sec, **s,
+                                        "attention": sum(1 for x in att if x["section_id"] == sec)})
+            out["classes"] = classes
+        else:
+            out["uploads"] = dune.get("/batches", limit=4)
+        return out
     children = [dune.post(f"/students/{c.admission_no}", _body(user)) for c in user.children]
     return {"kind": "parent", "children": children}
+
+
+@app.get("/api/analytics")
+def analytics(exam: str | None = None, grade: str | None = None, stream: str | None = None,
+              section: str | None = None, subject: str | None = None, mine: bool = False,
+              user: User = Depends(current_user)) -> dict:
+    if user.role == "parent":
+        raise HTTPException(403, "Not available for parents")
+    return dune.post("/analytics", _body(user, exam=exam, grade=grade, stream=stream, section_id=section,
+                                         subject_code=subject, teaching_only=(mine and user.role == "teacher") or None))
+
+
+@app.get("/api/attention")
+def attention(section: str | None = None, user: User = Depends(current_user)) -> list:
+    if user.role == "parent":
+        raise HTTPException(403, "Not available for parents")
+    return dune.post("/attention", _body(user, section_id=section))
 
 
 @app.get("/api/overview")

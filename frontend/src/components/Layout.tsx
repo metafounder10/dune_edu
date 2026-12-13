@@ -9,6 +9,7 @@ const I = {
   students: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0",
   ask: "M4 5h16v11H8l-4 4z",
   uploads: "M12 3v12m0-12-4 4m4-4 4 4M4 17v3h16v-3",
+  analytics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
 };
 
@@ -23,9 +24,10 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
   const { me, logout } = useAuth();
   if (!me) return null;
   const links: { to: string; label: string; icon: string; end?: boolean }[] = [
-    { to: "/", label: me.role === "parent" ? "My ward" : me.role === "teacher" ? "My classes" : "School dashboard", icon: I.home, end: true },
+    { to: "/", label: me.role === "parent" ? "My ward" : "Home", icon: I.home, end: true },
   ];
   if (me.role !== "parent") {
+    links.push({ to: "/analytics", label: "Analytics", icon: I.analytics });
     links.push({ to: "/classes", label: "Classes", icon: I.classes });
     links.push({ to: "/students", label: "Students", icon: I.students });
   }
@@ -38,7 +40,7 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
         <aside className="side">
           <div className="brand">
             <span className="brand-mark">
-              <svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#f6c46a" strokeWidth="3" fill="none" strokeLinecap="round" /></svg>
+              <svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#ffffff" strokeWidth="3" fill="none" strokeLinecap="round" /></svg>
             </span>
             <span><b>Dune Edu</b><small>{me.school}</small></span>
           </div>

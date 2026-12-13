@@ -42,6 +42,81 @@ function recompute(detail: Dict, exam: string) {
   x.subjects_absent = ms.length - present.length;
 }
 
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const avg = (xs: number[]) => (xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+const BANDS = ["Below 35", "35-50", "50-60", "60-75", "75-90", "90+"];
+const band = (p: number) => (p < 35 ? BANDS[0] : p < 50 ? BANDS[1] : p < 60 ? BANDS[2] : p < 75 ? BANDS[3] : p < 90 ? BANDS[4] : BANDS[5]);
+
+/** Same figures as the engine's /analytics, worked out from the captured students so every filter works offline. */
+function analytics(u: Dict, shared: Dict, q: URLSearchParams) {
+  const me = u.me;
+  const meta = u.routes["/meta"];
+  const exams: Dict[] = [...meta.exams].sort((a: Dict, b: Dict) => a.sequence - b.sequence);
+  const exam = q.get("exam") || exams[exams.length - 1].exam_code;
+  const [grade, stream, section, subject] = ["grade", "stream", "section", "subject"].map((k) => q.get(k) || null);
+  if (section && !meta.sections.some((x: Dict) => x.section_id === section)) throw new ApiError(404, "Class not found");
+  const pairs = me.role === "teacher" && q.get("mine") ? new Set((me.assignments ?? []).map((a: Dict) => `${a.section_id}|${a.subject_code}`)) : null;
+  const facts: Dict[] = [];
+  for (const adm of u.visible) {
+    const d = shared[`/students/${adm}`];
+    if (!d) continue;
+    const st = d.student;
+    if (grade && st.section_id.split("-")[0] !== grade) continue;
+    if (stream && st.stream !== stream) continue;
+    if (section && st.section_id !== section) continue;
+    for (const m of d.marks) {
+      if (subject && m.subject_code !== subject) continue;
+      if (pairs && !pairs.has(`${st.section_id}|${m.subject_code}`)) continue;
+      facts.push({ ...m, adm, name: st.name, section: st.section_id });
+    }
+  }
+  const perStudent = new Map<string, Dict>();
+  for (const f of facts) {
+    const key = `${f.exam_code}|${f.adm}`;
+    const x = perStudent.get(key) ?? { exam: f.exam_code, adm: f.adm, name: f.name, section: f.section, got: 0, max: 0, passed: null as boolean | null };
+    if (f.attendance === "present") { x.got += f.marks; x.max += f.max_marks; }
+    if (f.passed !== null) x.passed = (x.passed ?? true) && f.passed;
+    perStudent.set(key, x);
+  }
+  const ps: Dict[] = Array.from(perStudent.values()).map((x) => ({ ...x, pct: x.max ? (x.got * 100) / x.max : null }));
+  const summarise = (rows: Dict[]) => ({ students: rows.length, avg_pct: avg(rows.filter((r) => r.pct !== null).map((r) => r.pct)),
+    pass_rate: rows.length ? r2((rows.filter((r) => r.passed === true).length * 100) / rows.length) : null });
+  const trend = exams.filter((e) => ps.some((r) => r.exam === e.exam_code))
+    .map((e) => ({ exam_code: e.exam_code, exam_seq: e.sequence, ...summarise(ps.filter((r) => r.exam === e.exam_code)) }));
+  const i = trend.findIndex((t) => t.exam_code === exam);
+  const cur = i >= 0 ? trend[i] : null, prev = i > 0 ? trend[i - 1] : null;
+  const now = ps.filter((r) => r.exam === exam);
+  const fx = facts.filter((f) => f.exam_code === exam);
+  const group = <T,>(xs: T[], k: (x: T) => string) => xs.reduce((m, x) => m.set(k(x), [...(m.get(k(x)) ?? []), x]), new Map<string, T[]>());
+  const by_section = Array.from(group(now, (r) => r.section).entries()).sort(([a], [b]) => a.localeCompare(b))
+    .map(([sec, rows]) => ({ section_id: sec, ...summarise(rows) }));
+  const by_subject = Array.from(group(fx, (f) => f.subject_code).values()).map((rows) => ({
+    subject_code: rows[0].subject_code, subject_name: rows[0].subject_name, marks: rows.length,
+    avg_pct: avg(rows.filter((f) => f.pct !== null).map((f) => f.pct)),
+    pass_rate: r2((rows.filter((f) => f.passed === true).length * 100) / rows.length) }))
+    .sort((a, b) => (b.avg_pct ?? 0) - (a.avg_pct ?? 0));
+  const heatmap = Array.from(group(fx, (f) => `${f.section}|${f.subject_code}`).values()).map((rows) => ({
+    section_id: rows[0].section, subject_code: rows[0].subject_code, subject_name: rows[0].subject_name,
+    avg_pct: avg(rows.filter((f) => f.pct !== null).map((f) => f.pct)) }));
+  const ranked = now.filter((r) => r.pct !== null).sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name))
+    .map((r) => ({ admission_no: r.adm, student_name: r.name, section_id: r.section, pct: r2(r.pct) }));
+  const gb = group(fx, (f) => f.grade_band ?? "Absent");
+  const secs = new Set(by_section.map((b) => b.section_id));
+  const subjName = subject ? by_subject[0]?.subject_name : null;
+  const att = (u.routes["/attention"] ?? []).filter((a: Dict) => secs.has(a.section_id) && (!subjName || a.subjects.includes(subjName)));
+  return {
+    exam_code: exam, filters: { grade, stream, section_id: section, subject_code: subject },
+    kpis: { students: cur?.students ?? null, avg_pct: cur?.avg_pct ?? null, pass_rate: cur?.pass_rate ?? null, attention: att.length,
+      avg_change: cur && prev && cur.avg_pct !== null && prev.avg_pct !== null ? r2(cur.avg_pct - prev.avg_pct) : null,
+      pass_change: cur && prev && cur.pass_rate !== null && prev.pass_rate !== null ? r2(cur.pass_rate - prev.pass_rate) : null,
+      prev_exam: prev?.exam_code ?? null },
+    trend, by_section, by_subject, heatmap,
+    distribution: BANDS.map((b) => ({ label: b, value: now.filter((r) => r.pct !== null && band(r.pct) === b).length })),
+    grade_bands: Array.from(gb.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([b, rows]) => ({ band: b, n: rows.length })),
+    top: ranked.slice(0, 5), bottom: ranked.length > 5 ? ranked.slice(-5).reverse() : [],
+  };
+}
+
 export async function demoApi(path: string, opts: { method?: string; body?: any }): Promise<any> {
   const { users, shared } = await load();
   await new Promise((r) => setTimeout(r, 120));
@@ -81,6 +156,14 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
     return { ok: true };
   }
   if (u.routes[path] !== undefined) return u.routes[path];
+  const [base, query = ""] = path.split("?");
+  if (base === "/analytics" || base === "/attention") {
+    if (me.role === "parent") throw new ApiError(403, "Not available for parents");
+    const q = new URLSearchParams(query);
+    if (base === "/analytics") return analytics(u, shared, q);
+    const sec = q.get("section");
+    return (u.routes["/attention"] ?? []).filter((a: Dict) => !sec || a.section_id === sec);
+  }
   const sec = path.match(/^\/sections\/([^/?]+)/);
   if (sec) {
     const mine = me.role === "admin" || (me.assignments ?? []).some((a: Dict) => a.section_id === sec[1]);
@@ -92,7 +175,10 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
     if (!u.visible.includes(st[1]) || !shared[`/students/${st[1]}`]) throw new ApiError(404, "Student not found");
     if (st[2]) return shared[path] ?? [];
     const d = shared[path];
-    return { ...d, editable_subjects: editableFor(me, d) };
+    // Teacher rankings are for the principal and correspondent only; others see who teaches each subject.
+    const teachers = me.role === "admin" ? d.teachers
+      : (d.teachers ?? []).map((t: Dict) => ({ subject_code: t.subject_code, subject_name: t.subject_name, staff_code: t.staff_code, teacher: t.teacher }));
+    return { ...d, teachers, editable_subjects: editableFor(me, d) };
   }
   if (path.startsWith("/uploads/") && shared[path]) return shared[path];
   throw new ApiError(404, "Not available in the preview");

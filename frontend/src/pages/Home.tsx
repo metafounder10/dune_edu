@@ -4,15 +4,14 @@ import { examName, fmtPct } from "../api";
 import { useAuth } from "../auth";
 import { Bars, Columns, Ring, TrendChart, PALETTE } from "../components/charts";
 import { ExamPicker } from "../components/ExamPicker";
-import { Card, ErrorBox, Kpi, Loading, PageHead, PctChip, RiskChips, Initials } from "../components/ui";
+import { AttentionPanel, Card, Delta, ErrorBox, Initials, Kpi, Loading, PageHead } from "../components/ui";
 import { streamOf, useMeta } from "../meta";
 import { useData } from "../useData";
 
 export default function Home() {
   const { me } = useAuth();
   if (me?.role === "parent") return <ParentHome />;
-  if (me?.role === "teacher") return <TeacherHome />;
-  return <SchoolHome />;
+  return <DashboardHome />;
 }
 
 function greeting() {
@@ -20,8 +19,8 @@ function greeting() {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
-/* ------------------------------------------------------------------ principal / correspondent */
-function SchoolHome() {
+/* ------------------------------------------------------------------ principal / correspondent / teacher */
+function DashboardHome() {
   const { me } = useAuth();
   const meta = useMeta();
   const nav = useNavigate();
@@ -29,135 +28,79 @@ function SchoolHome() {
   const { data, error } = useData<any>(`/home${exam ? `?exam=${exam}` : ""}`);
   if (error) return <ErrorBox msg={error} />;
   if (!data) return <Loading />;
-  const ov = data.overview;
+  const teacher = data.kind === "teacher";
+  const a = data.analytics;
+  const k = a.kpis;
   const pass = meta?.pass_pct ?? 35;
-  const allPass = ov.sections.reduce((a: number, s: any) => a + s.all_clear, 0);
+  const prev = k.prev_exam ? examName(k.prev_exam) : undefined;
+  const urgent = data.attention.filter((x: any) => x.level === "urgent").length;
+  const exams = a.trend.map((t: any) => t.exam_code);
+  const subjectNames = teacher ? Array.from(new Set(data.classes.map((c: any) => c.subject_name))).join(" & ") : "";
+  const name = teacher ? me!.name : me!.name.split(" ").slice(-1)[0];
   return (
     <>
-      <PageHead title={`${greeting()}, ${me!.name.split(" ").slice(-1)[0]}`}
-        sub={`Whole-school view · Classes 11 and 12 · ${examName(ov.exam_code)} ${meta?.academic_year ?? ""}`}
-        right={<ExamPicker value={exam ?? ov.exam_code} onChange={setExam} />} />
-      <div className="grid g4" style={{ marginBottom: 16 }}>
-        <Kpi tone="accent" label="Students" value={ov.students} sub={`${ov.sections.length} classes`} />
-        <Kpi label="School average" value={fmtPct(ov.avg_pct)} sub={examName(ov.exam_code)} />
-        <Kpi label="Passed every subject" value={`${allPass}`} sub={`${fmtPct((allPass * 100) / Math.max(1, ov.students), 0)} of students`} />
-        <Kpi tone="warn" label="Need attention" value={data.at_risk_total} sub="subject flags across the school" />
-      </div>
-      <div className="grid g-wide" style={{ marginBottom: 16 }}>
-        <Card title="Classes" sub="Average score and how many students passed every subject">
+      <PageHead title={`${greeting()}, ${name}`}
+        sub={teacher
+          ? `${subjectNames} · ${data.classes.length} class${data.classes.length > 1 ? "es" : ""} · ${examName(a.exam_code)}`
+          : `Whole school · Classes 11 and 12 · ${examName(a.exam_code)} ${meta?.academic_year ?? ""}`}
+        right={<ExamPicker value={exam ?? a.exam_code} onChange={setExam} />} />
+      <div className="with-rail">
+        <div className="grid" style={{ gap: 16 }}>
+          <Card className="summary">
+            <div className="tag">{teacher ? "Your classes at a glance" : "The school at a glance"}</div>
+            <ul>{data.summary.map((line: string) => <li key={line}>{line}</li>)}</ul>
+          </Card>
           <div className="grid g4">
-            {ov.sections.map((s: any) => (
-              <Link to={`/classes/${s.section_id}`} key={s.section_id} className="card class-card" style={{ padding: 14, boxShadow: "none" }}>
-                <div className="top">
-                  <div><div className="sec">{s.section_id}</div><div className="stream">{streamOf(meta, s.section_id)}</div></div>
-                  <Ring pct={s.avg_pct} size={54} />
-                </div>
-                <div className="stats">
-                  <span><b>{s.students}</b>students</span>
-                  <span><b>{fmtPct(s.all_pass_rate, 0)}</b>all clear</span>
-                </div>
-              </Link>
-            ))}
+            <Kpi label={teacher ? "My students" : "Students"} value={k.students ?? "–"}
+              sub={teacher ? `${data.classes.length} class${data.classes.length > 1 ? "es" : ""}` : `${a.by_section.length} classes`} />
+            <Kpi label={teacher ? `Average in ${subjectNames}` : "School average"} value={fmtPct(k.avg_pct)} sub={<Delta v={k.avg_change} since={prev} />} />
+            <Kpi tone="good" label={teacher ? `Passed ${subjectNames}` : "Passed every subject"} value={fmtPct(k.pass_rate)} sub={<Delta v={k.pass_change} since={prev} />} />
+            <Kpi tone="warn" label="Need attention" value={data.attention.length} sub={urgent ? `${urgent} urgent` : "none urgent"} />
           </div>
-        </Card>
-        <Card title="Score spread" sub={`Students by overall %, ${examName(ov.exam_code)}`}>
-          <Columns data={ov.distribution} />
-        </Card>
-      </div>
-      <div className="grid g2">
-        <Card title="Subjects" sub="Average % across the school (line marks the pass mark)">
-          <Bars pass={pass} rows={ov.subjects.map((s: any) => ({ label: s.subject_name, value: s.avg_pct, sub: `Pass rate ${fmtPct(s.pass_rate)}` }))} />
-        </Card>
-        <Card title="Needs attention" sub="Latest mark below pass, a drop of 15+ points, or absent"
-          right={<Link className="btn" to="/students?risk=1">See all</Link>}>
-          {data.at_risk.length === 0 && <div className="empty">No one is flagged. 🎉</div>}
-          {data.at_risk.map((r: any, i: number) => (
-            <div className="list-row" key={i} onClick={() => nav(`/students/${r.admission_no}`)} style={{ cursor: "pointer" }}>
-              <span>
-                <b className="name">{r.student_name}</b> <span className="muted small">{r.section_id} · {r.subject_name}</span>
-              </span>
-              <span className="chips"><PctChip pct={r.latest_pct} pass={pass} /><RiskChips reasons={r.risk_reasons} /></span>
-            </div>
-          ))}
-        </Card>
-      </div>
-      <div style={{ marginTop: 16 }}>
-        <Card title="Latest data uploads" sub="Every upload is checked; problems are listed row by row"
-          right={<Link className="btn" to="/uploads">Open</Link>}>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>File</th><th>Type</th><th>Status</th><th className="num">Rows used</th><th className="num">Rejected</th></tr></thead>
-              <tbody>
-                {data.uploads.map((b: any) => (
-                  <tr key={b.batch_id} className="click" onClick={() => nav(`/uploads/${b.batch_id}`)}>
-                    <td>{b.filename}</td><td className="muted">{b.dataset}</td>
-                    <td><span className={`chip ${b.status === "accepted" ? "good" : b.status === "partial" ? "warn" : "bad"}`}>{b.status}</span></td>
-                    <td className="num">{b.rows_ok + b.rows_warned}</td><td className="num">{b.rows_rejected}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid g2">
+            <Card title="Across the year" sub="Average mark and share of students passing, by exam">
+              <TrendChart exams={exams} pass={pass} series={[
+                { name: "Average mark", color: PALETTE[0], points: a.trend.map((t: any) => ({ exam: t.exam_code, pct: t.avg_pct })) },
+                { name: teacher ? "Students passing" : "Passing every subject", color: PALETTE[1], points: a.trend.map((t: any) => ({ exam: t.exam_code, pct: t.pass_rate })) },
+              ]} />
+            </Card>
+            <Card title="Mark spread" sub={`Students by overall mark, ${examName(a.exam_code)}`}>
+              <Columns data={a.distribution} />
+            </Card>
+            <Card title={teacher ? "My classes" : "Classes"} sub={`Average mark, ${examName(a.exam_code)}. Click a class to open it.`}>
+              <Bars pass={pass} onPick={(id) => nav(`/classes/${id}`)}
+                rows={a.by_section.map((s: any) => ({ key: s.section_id, label: `${s.section_id} · ${streamOf(meta, s.section_id)}`, value: s.avg_pct,
+                  sub: `${s.students} students, ${fmtPct(s.pass_rate, 0)} passing` }))} />
+            </Card>
+            {teacher && data.classes.length > 0 && a.by_subject.length <= 1 ? (
+              <Card title="Class by class" sub="Pass rate and students needing attention">
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>Class</th><th>Subject</th><th className="num">Average</th><th className="num">Passed</th><th className="num">Attention</th></tr></thead>
+                    <tbody>
+                      {data.classes.map((c: any) => (
+                        <tr key={c.section_id + c.subject_code} className="click" onClick={() => nav(`/classes/${c.section_id}`)}>
+                          <td><b>{c.section_id}</b></td><td className="muted">{c.subject_name}</td>
+                          <td className="num">{fmtPct(c.avg_pct)}</td><td className="num">{c.passed}/{c.appeared}</td>
+                          <td className="num">{c.attention ? <span className="chip warn">{c.attention}</span> : <span className="muted">0</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            ) : (
+              <Card title="Subjects" sub={`Strongest to weakest, ${examName(a.exam_code)}`}>
+                <Bars pass={pass} rows={a.by_subject.slice(0, 9).map((s: any) => ({ label: s.subject_name, value: s.avg_pct, sub: `${fmtPct(s.pass_rate, 0)} passing` }))} />
+              </Card>
+            )}
           </div>
-        </Card>
-      </div>
-    </>
-  );
-}
-
-/* ------------------------------------------------------------------ teacher */
-function TeacherHome() {
-  const { me } = useAuth();
-  const meta = useMeta();
-  const nav = useNavigate();
-  const [exam, setExam] = useState<string | null>(null);
-  const { data, error } = useData<any>(`/home${exam ? `?exam=${exam}` : ""}`);
-  if (error) return <ErrorBox msg={error} />;
-  if (!data) return <Loading />;
-  const pass = meta?.pass_pct ?? 35;
-  return (
-    <>
-      <PageHead title={`${greeting()}, ${me!.name}`} sub={`${me!.title} · ${data.classes.length} classes · ${examName(data.overview.exam_code)}`}
-        right={<ExamPicker value={exam ?? data.overview.exam_code} onChange={setExam} />} />
-      <div className="grid g4" style={{ marginBottom: 16 }}>
-        <Kpi tone="accent" label="My students" value={data.overview.students} sub={`${data.classes.length} classes`} />
-        <Kpi label="Average in my classes" value={fmtPct(data.overview.avg_pct)} sub="all subjects" />
-        <Kpi label="Flags in my subjects" value={data.at_risk.length} tone="warn" sub="students to follow up" />
-        <Kpi label="Exams loaded" value={data.overview.exams.length} sub={data.overview.exams.map((e: any) => e.name).join(", ")} />
-      </div>
-      <h2 style={{ margin: "6px 0 12px" }}>My classes</h2>
-      <div className="grid g3" style={{ marginBottom: 16 }}>
-        {data.classes.map((c: any) => (
-          <Link to={`/classes/${c.section_id}`} key={c.section_id} className="card class-card">
-            <div className="top">
-              <div><div className="sec">{c.section_id}</div><div className="stream">{streamOf(meta, c.section_id)} · {c.students} students</div></div>
-              {c.at_risk > 0 && <span className="chip warn">{c.at_risk} flagged</span>}
-            </div>
-            {c.subjects.map((s: any) => (
-              <div key={s.subject_code} style={{ marginTop: 12 }}>
-                <div className="muted small" style={{ marginBottom: 2 }}>{s.subject_name}</div>
-                <Bars pass={pass} rows={[{ label: "Average", value: s.avg_pct }, { label: "Pass rate", value: s.pass_rate }]} />
-              </div>
-            ))}
-          </Link>
-        ))}
-      </div>
-      <Card title="Students to follow up in my subjects" sub="Click a name to open the student and correct a mark if needed">
-        {data.at_risk.length === 0 && <div className="empty">No one is flagged in your subjects.</div>}
-        <div className="table-wrap">
-          <table>
-            {data.at_risk.length > 0 && <thead><tr><th>Student</th><th>Class</th><th>Subject</th><th className="num">Before</th><th className="num">Latest</th><th>Why</th></tr></thead>}
-            <tbody>
-              {data.at_risk.map((r: any, i: number) => (
-                <tr key={i} className="click" onClick={() => nav(`/students/${r.admission_no}`)}>
-                  <td><b>{r.student_name}</b></td><td>{r.section_id}</td><td>{r.subject_name}</td>
-                  <td className="num">{fmtPct(r.prev_pct, 0)}</td><td className="num"><PctChip pct={r.latest_pct} pass={pass} /></td>
-                  <td><RiskChips reasons={r.risk_reasons} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div style={{ textAlign: "right" }}>
+            <Link className="btn" to="/analytics">Explore more in Analytics →</Link>
+          </div>
         </div>
-      </Card>
+        <AttentionPanel items={data.attention} sub="latest results" onOpen={(adm) => nav(`/students/${adm}`)} />
+      </div>
     </>
   );
 }

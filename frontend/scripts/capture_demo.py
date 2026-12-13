@@ -15,7 +15,8 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
 OUT = Path(__file__).resolve().parent.parent / "src" / "demo" / "data.json"
 USERS = ["principal", "correspondent", "ganesh", "kalaiselvi", "parent1", "parent2"]
 ASK = {
-    "admin": ["Who needs attention in Maths?", "Top students in 12-A", "Pass rate in Physics",
+    "admin": ["Which teachers are doing best?", "Which teachers need support?", "How is Mr. M. Ganesh doing?",
+              "Who needs attention in Maths?", "Top students in 12-A", "Pass rate in Physics",
               "Who dropped since the last exam?", "Who was absent in Quarterly?"],
     "teacher": ["Who needs attention?", "Who dropped since the last exam?", "Top students in my classes", "Who was absent?"],
     "parent": ["How is my child doing?", "How are the marks in Maths?", "Which subjects need attention?"],
@@ -43,6 +44,7 @@ with httpx.Client(base_url=BASE + "/api", timeout=60) as c:
                 R[f"/overview?exam={e}"] = get(f"/overview?exam={e}")
             R["/students"] = get("/students")
             R["/at-risk"] = get("/at-risk")
+            R["/attention"] = get("/attention")
             for s in meta["sections"]:
                 for q in [""] + [f"?exam={e}" for e in exams]:
                     key = f"/sections/{s['section_id']}{q}"
