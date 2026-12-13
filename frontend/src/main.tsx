@@ -1,0 +1,50 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
+import { DEMO } from "./api";
+import { AuthProvider, useAuth } from "./auth";
+import { DemoBar } from "./components/DemoBar";
+import { Layout } from "./components/Layout";
+import { Loading } from "./components/ui";
+import { MetaProvider } from "./meta";
+import AskPage from "./pages/Ask";
+import { ClassesPage, ClassView } from "./pages/Classes";
+import Home from "./pages/Home";
+import Login from "./pages/Login";
+import StudentsPage from "./pages/Students";
+import StudentView from "./pages/StudentView";
+import { UploadDetail, UploadsPage } from "./pages/Uploads";
+import "./styles.css";
+
+const Router = DEMO ? MemoryRouter : BrowserRouter;
+
+function App() {
+  const { me, loading } = useAuth();
+  if (loading) return <Loading />;
+  if (!me) return <Routes><Route path="*" element={<Login />} /></Routes>;
+  return (
+    <MetaProvider key={me.id}>
+      <Layout banner={DEMO ? <DemoBar /> : undefined}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          {me.role !== "parent" && <Route path="/classes" element={<ClassesPage />} />}
+          {me.role !== "parent" && <Route path="/classes/:id" element={<ClassView />} />}
+          {me.role !== "parent" && <Route path="/students" element={<StudentsPage />} />}
+          <Route path="/students/:adm" element={<StudentView />} />
+          <Route path="/ask" element={<AskPage />} />
+          {me.role === "admin" && <Route path="/uploads" element={<UploadsPage />} />}
+          {me.role === "admin" && <Route path="/uploads/:id" element={<UploadDetail />} />}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Layout>
+    </MetaProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <Router>
+      <AuthProvider><App /></AuthProvider>
+    </Router>
+  </StrictMode>,
+);

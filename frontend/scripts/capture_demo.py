@@ -1,0 +1,69 @@
+"""Capture a click-through preview dataset from a running dune_edu backend.
+
+    python scripts/capture_demo.py [http://localhost:8000]   -> src/demo/data.json
+
+The preview build (npm run build:demo) answers API calls from this file, so it can be shown
+anywhere without the engine. All data is the made-up sample school.
+"""
+import json
+import sys
+from pathlib import Path
+
+import httpx
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
+OUT = Path(__file__).resolve().parent.parent / "src" / "demo" / "data.json"
+USERS = ["principal", "correspondent", "ganesh", "kalaiselvi", "parent1", "parent2"]
+ASK = {
+    "admin": ["Who needs attention in Maths?", "Top students in 12-A", "Pass rate in Physics",
+              "Who dropped since the last exam?", "Who was absent in Quarterly?"],
+    "teacher": ["Who needs attention?", "Who dropped since the last exam?", "Top students in my classes", "Who was absent?"],
+    "parent": ["How is my child doing?", "How are the marks in Maths?", "Which subjects need attention?"],
+}
+
+shared: dict[str, object] = {}
+users: dict[str, dict] = {}
+with httpx.Client(base_url=BASE + "/api", timeout=60) as c:
+    for u in USERS:
+        tok = c.post("/auth/login", json={"username": u, "password": "demo123"}).json()["token"]
+        h = {"Authorization": f"Bearer {tok}"}
+        get = lambda p: c.get(p, headers=h).json()  # noqa: E731
+        me = get("/me")
+        meta = get("/meta")
+        exams = [e["exam_code"] for e in meta["exams"]]
+        d = {"me": me, "routes": {}, "ask": {}}
+        R = d["routes"]
+        R["/meta"] = meta
+        R["/home"] = get("/home")
+        for e in exams:
+            R[f"/home?exam={e}"] = get(f"/home?exam={e}")
+        if me["role"] != "parent":
+            R["/overview"] = get("/overview")
+            for e in exams:
+                R[f"/overview?exam={e}"] = get(f"/overview?exam={e}")
+            R["/students"] = get("/students")
+            R["/at-risk"] = get("/at-risk")
+            for s in meta["sections"]:
+                for q in [""] + [f"?exam={e}" for e in exams]:
+                    key = f"/sections/{s['section_id']}{q}"
+                    shared.setdefault(key, get(key))
+        visible = [s["admission_no"] for s in get("/students")]
+        d["visible"] = visible
+        for adm in visible:
+            key = f"/students/{adm}"
+            if key not in shared:
+                det = get(key)
+                det.pop("editable_subjects", None)
+                shared[key] = det
+            if me["role"] != "parent":
+                shared.setdefault(f"{key}/edits", get(f"{key}/edits"))
+        if me["role"] == "admin":
+            R["/uploads"] = get("/uploads")
+            for b in R["/uploads"]:
+                shared.setdefault(f"/uploads/{b['batch_id']}", get(f"/uploads/{b['batch_id']}"))
+        for q in ASK[me["role"]]:
+            d["ask"][q] = c.post("/ask", headers=h, json={"question": q}).json()
+        users[u] = d
+OUT.parent.mkdir(parents=True, exist_ok=True)
+OUT.write_text(json.dumps({"users": users, "shared": shared}, ensure_ascii=False, separators=(",", ":")))
+print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB)")

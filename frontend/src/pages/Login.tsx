@@ -1,0 +1,68 @@
+import { FormEvent, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "../auth";
+
+const DEMO = [
+  { u: "principal", label: "Principal" }, { u: "correspondent", label: "Correspondent" },
+  { u: "ganesh", label: "Maths teacher" }, { u: "kalaiselvi", label: "Botany & Zoology teacher" },
+  { u: "parent1", label: "Parent of twins" }, { u: "parent2", label: "Parent (12-B)" },
+];
+
+export default function Login() {
+  const { login } = useAuth();
+  const nav = useNavigate();
+  const [u, setU] = useState("");
+  const [p, setP] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const go = async (username: string, password: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await login(username, password);
+      nav("/");
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = (e: FormEvent) => { e.preventDefault(); go(u, p); };
+
+  return (
+    <div className="login-wrap">
+      <div className="login-art">
+        <div className="brand" style={{ padding: 0 }}>
+          <span className="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#f6c46a" strokeWidth="3" fill="none" strokeLinecap="round" /></svg></span>
+          <span><b>Dune Edu</b><small>by metadatum</small></span>
+        </div>
+        <div>
+          <h1>Every mark, every class, one clear picture.</h1>
+          <p>Results for Classes 11 and 12, cleaned and connected on your own servers. Principals see the school, teachers see their classes, parents see their ward.</p>
+        </div>
+        <svg className="dunes" viewBox="0 0 600 120" preserveAspectRatio="none">
+          <path d="M0 80 C120 30 220 40 320 75 S500 110 600 60 V120 H0Z" fill="#2f6f73" opacity="0.55" />
+          <path d="M0 100 C140 70 260 80 360 100 S520 120 600 95 V120 H0Z" fill="#f6c46a" opacity="0.85" />
+        </svg>
+      </div>
+      <div className="login-form">
+        <form onSubmit={submit}>
+          <h2>Sign in</h2>
+          <label>Username<input value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" style={{ width: "100%", marginTop: 4 }} /></label>
+          <label>Password<input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" style={{ width: "100%", marginTop: 4 }} /></label>
+          {err && <div className="error">{err}</div>}
+          <button className="btn primary" disabled={busy || !u || !p}>{busy ? "Signing in…" : "Sign in"}</button>
+          <div className="demo-users">
+            <span className="muted small">Demo accounts (made-up school, password demo123)</span>
+            <div className="row">
+              {DEMO.map((d) => (
+                <button type="button" key={d.u} onClick={() => go(d.u, "demo123")}>{d.label}</button>
+              ))}
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
