@@ -10,6 +10,7 @@ const I = {
   ask: "M4 5h16v11H8l-4 4z",
   uploads: "M12 3v12m0-12-4 4m4-4 4 4M4 17v3h16v-3",
   analytics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  school: "M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18",
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
 };
 
@@ -32,7 +33,10 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
     links.push({ to: "/students", label: "Students", icon: I.students });
   }
   links.push({ to: "/ask", label: "Ask Dune", icon: I.ask });
-  if (me.role === "admin") links.push({ to: "/uploads", label: "Data uploads", icon: I.uploads });
+  if (me.role === "admin") {
+    links.push({ to: "/school", label: "School", icon: I.school });
+    links.push({ to: "/uploads", label: "Data uploads", icon: I.uploads });
+  }
   return (
     <>
       {banner}

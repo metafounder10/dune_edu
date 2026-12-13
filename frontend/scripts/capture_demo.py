@@ -60,6 +60,10 @@ with httpx.Client(base_url=BASE + "/api", timeout=60) as c:
             if me["role"] != "parent":
                 shared.setdefault(f"{key}/edits", get(f"{key}/edits"))
         if me["role"] == "admin":
+            R["/school"] = get("/school")
+            R["/teachers"] = get("/teachers")
+            for e in exams:
+                R[f"/teachers?exam={e}"] = get(f"/teachers?exam={e}")
             R["/uploads"] = get("/uploads")
             for b in R["/uploads"]:
                 shared.setdefault(f"/uploads/{b['batch_id']}", get(f"/uploads/{b['batch_id']}"))

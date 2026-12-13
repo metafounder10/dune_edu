@@ -13,6 +13,7 @@ import { ClassesPage, ClassView } from "./pages/Classes";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import StudentsPage from "./pages/Students";
+import SchoolPage from "./pages/School";
 import StudentView from "./pages/StudentView";
 import { UploadDetail, UploadsPage } from "./pages/Uploads";
 import "./styles.css";
@@ -34,6 +35,7 @@ function App() {
           {me.role !== "parent" && <Route path="/students" element={<StudentsPage />} />}
           <Route path="/students/:adm" element={<StudentView />} />
           <Route path="/ask" element={<AskPage />} />
+          {me.role === "admin" && <Route path="/school" element={<SchoolPage />} />}
           {me.role === "admin" && <Route path="/uploads" element={<UploadsPage />} />}
           {me.role === "admin" && <Route path="/uploads/:id" element={<UploadDetail />} />}
           <Route path="*" element={<Navigate to="/" replace />} />

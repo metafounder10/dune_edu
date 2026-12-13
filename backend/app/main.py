@@ -176,6 +176,53 @@ def attention(section: str | None = None, user: User = Depends(current_user)) ->
     return dune.post("/attention", _body(user, section_id=section))
 
 
+@app.get("/api/teachers")
+def teachers(exam: str | None = None, user: User = Depends(current_user)) -> dict:
+    """Teacher standing for one exam. Principal and correspondent only."""
+    if user.role != "admin":
+        raise HTTPException(403, "Teacher standing is for the principal and correspondent")
+    return dune.post("/teachers", _body(user, exam=exam))
+
+
+@app.get("/api/school")
+def school(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """Who is who: teachers and what they teach, classes, and parent sign-ins with their wards. Read-only."""
+    if user.role != "admin":
+        raise HTTPException(403, "Only the principal or correspondent can see this")
+    m = meta()
+    names = {s["subject_code"]: s["name"] for s in m["subjects"]}
+    people = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.active.is_(True))).all()
+    logins = {u.staff_code: u.username for u in people if u.role == "teacher" and u.staff_code}
+    tname = {t["staff_code"]: t["name"] for t in m["teachers"]}
+    staff: dict[str, dict] = {}
+    for a in m["assignments"]:
+        t = staff.setdefault(a["staff_code"], {"staff_code": a["staff_code"], "teacher": tname.get(a["staff_code"]),
+                                               "username": logins.get(a["staff_code"]), "classes": []})
+        t["classes"].append({"section_id": a["section_id"], "subject_code": a["subject_code"],
+                             "subject_name": names.get(a["subject_code"], a["subject_code"])})
+    for t in staff.values():
+        t["classes"].sort(key=lambda c: (c["subject_name"], c["section_id"]))
+        t["subjects"] = sorted({c["subject_name"] for c in t["classes"]})
+    roster = {s["admission_no"]: s for s in dune.post("/students", _body(user))}
+    counts: dict[str, int] = {}
+    for s in roster.values():
+        if s.get("status") != "left":
+            counts[s["section_id"]] = counts.get(s["section_id"], 0) + 1
+    sections = [{**s, "students": counts.get(s["section_id"], 0),
+                 "teachers": sorted(({"subject_name": names.get(a["subject_code"], a["subject_code"]), "teacher": tname.get(a["staff_code"])}
+                                     for a in m["assignments"] if a["section_id"] == s["section_id"]),
+                                    key=lambda x: x["subject_name"])} for s in m["sections"]]
+    parents = []
+    for u in sorted((u for u in people if u.role == "parent"), key=lambda u: u.display_name):
+        wards = [{"admission_no": c.admission_no, "name": roster.get(c.admission_no, {}).get("name", "Not found"),
+                  "section_id": roster.get(c.admission_no, {}).get("section_id"), "relation": c.relation}
+                 for c in u.children]
+        parents.append({"name": u.display_name, "username": u.username, "wards": wards})
+    admins = [{"name": u.display_name, "title": u.title, "username": u.username} for u in people if u.role == "admin"]
+    return {"teachers": sorted(staff.values(), key=lambda t: t["teacher"]), "sections": sections,
+            "parents": parents, "admins": admins}
+
+
 @app.get("/api/overview")
 def overview(exam: str | None = None, user: User = Depends(current_user)) -> dict:
     return dune.post("/overview", _body(user, exam=exam))

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Card, ErrorBox, Loading, PageHead, PctChip, RiskChips } from "../components/ui";
+import { Card, ErrorBox, Level, Loading, PageHead } from "../components/ui";
 import { useMeta } from "../meta";
 import { useData } from "../useData";
 
@@ -12,8 +12,8 @@ export default function StudentsPage() {
   const meta = useMeta();
   const nav = useNavigate();
   const all = useData<any[]>("/students");
-  const risk = useData<any[]>("/at-risk");
-  const pass = meta?.pass_pct ?? 35;
+  const risk = useData<any[]>("/attention");
+  const byAdm = useMemo(() => new Map((risk.data ?? []).map((r) => [r.admission_no, r])), [risk.data]);
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -40,25 +40,26 @@ export default function StudentsPage() {
         <div className="table-wrap">
           {tab === "all" ? (
             <table>
-              <thead><tr><th>Name</th><th>Admission no</th><th>Class</th><th>Group</th><th className="num">Roll</th><th>Status</th></tr></thead>
+              <thead><tr><th>Name</th><th>Admission no</th><th>Class</th><th>Group</th><th className="num">Roll</th><th>Status</th><th>Attention</th></tr></thead>
               <tbody>
                 {rows.map((s) => (
                   <tr key={s.admission_no} className="click" onClick={() => nav(`/students/${s.admission_no}`)}>
                     <td><b>{s.name}</b></td><td className="muted">{s.admission_no}</td><td>{s.section_id}</td><td className="muted">{s.stream}</td>
                     <td className="num">{s.roll_no}</td><td>{s.status === "left" ? <span className="chip gray">Left</span> : <span className="chip good">Active</span>}</td>
+                    <td>{byAdm.get(s.admission_no) ? <Level level={byAdm.get(s.admission_no).level} /> : null}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : (
             <table>
-              <thead><tr><th>Name</th><th>Class</th><th>Subject</th><th className="num">Before</th><th className="num">Latest</th><th>Why</th></tr></thead>
+              <thead><tr><th className="num">#</th><th>Name</th><th>Class</th><th>Level</th><th>Why</th><th>Subjects</th></tr></thead>
               <tbody>
                 {riskRows.map((r, i) => (
-                  <tr key={i} className="click" onClick={() => nav(`/students/${r.admission_no}`)}>
-                    <td><b>{r.student_name}</b></td><td>{r.section_id}</td><td>{r.subject_name}</td>
-                    <td className="num muted">{r.prev_pct === null ? "–" : `${Math.round(r.prev_pct)}%`}</td>
-                    <td className="num"><PctChip pct={r.latest_pct} pass={pass} /></td><td><RiskChips reasons={r.risk_reasons} /></td>
+                  <tr key={r.admission_no} className="click" onClick={() => nav(`/students/${r.admission_no}`)}>
+                    <td className="num muted">{i + 1}</td><td><b>{r.student_name}</b><div className="muted small">{r.admission_no}</div></td>
+                    <td>{r.section_id}</td><td><Level level={r.level} /></td><td>{r.reason}</td>
+                    <td><span className="chips">{r.subjects.map((x: string) => <span key={x} className="chip gray">{x}</span>)}</span></td>
                   </tr>
                 ))}
               </tbody>
