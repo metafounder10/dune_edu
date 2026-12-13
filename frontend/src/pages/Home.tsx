@@ -46,6 +46,12 @@ function DashboardHome() {
         right={<ExamPicker value={exam ?? a.exam_code} onChange={setExam} />} />
       <div className="with-rail">
         <div className="grid" style={{ gap: 16 }}>
+          <div className="quick">
+            {(me!.class_of ?? []).map((c) => <Link key={c} className="btn primary" to={`/attendance/${c}`}>Take today's register · {c}</Link>)}
+            <Link className="btn" to="/marks">Enter marks</Link>
+            <Link className="btn" to="/attendance">Attendance</Link>
+            {!teacher && <Link className="btn" to="/school?tab=signins">Sign-ins</Link>}
+          </div>
           <Card className="summary">
             <div className="tag">{teacher ? "Your classes at a glance" : "The school at a glance"}</div>
             <ul>{data.summary.map((line: string) => <li key={line}>{line}</li>)}</ul>
@@ -137,10 +143,16 @@ function ParentHome() {
                       <div className="meta">
                         <span>Class {s.section_id}</span><span>{s.stream}</span>
                         {latest?.rank_in_section && <span>Rank {latest.rank_in_section} of {d.section_size}</span>}
+                        {d.attendance?.days > 0 && <span>Attendance {fmtPct(d.attendance.pct)}</span>}
                         {diff !== null && <span className={diff >= 0 ? "delta-up" : "delta-down"}>{diff >= 0 ? "▲" : "▼"} {Math.abs(diff).toFixed(1)} points since {examName(prev.exam_code)}</span>}
                       </div>
                     </div>
                   </div>
+                  {d.attendance?.days > 0 && d.attendance.pct < 85 && (
+                    <div className="notice" style={{ marginTop: 12 }}>
+                      Attendance is {fmtPct(d.attendance.pct)} this term ({d.attendance.absent} days absent). The school expects at least 75%.
+                    </div>
+                  )}
                   {risky.length > 0 && (
                     <div className="notice" style={{ marginTop: 12 }}>
                       Worth a conversation: {risky.map((t: any) => t.subject_name).join(", ")}. Teachers flag a subject when the latest mark is below pass, drops by 15 or more points, or a paper was missed.
@@ -158,8 +170,9 @@ function ParentHome() {
                   <Bars pass={pass} rows={d.trends.map((t: any) => ({ label: t.subject_name, value: t.latest_pct }))} />
                 </div>
               </div>
-              <div style={{ marginTop: 14, textAlign: "right" }}>
-                <Link className="btn primary" to={`/students/${s.admission_no}`}>Full report</Link>
+              <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                <Link className="btn" to={`/students/${s.admission_no}`}>All marks and attendance</Link>
+                <Link className="btn primary" to={`/students/${s.admission_no}/report`}>Report card</Link>
               </div>
             </Card>
           );

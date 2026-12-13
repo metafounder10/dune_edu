@@ -11,7 +11,7 @@ export function UploadsPage() {
   if (!data) return <Loading />;
   return (
     <>
-      <PageHead title="Data uploads" sub="Each file is checked row by row before anything reaches the dashboards" />
+      <PageHead title="Excel upload" sub="Optional. Staff normally enter marks and attendance in the app; use this to bring in a whole sheet at once, for example last year's results. Each file is checked row by row before anything reaches the dashboards." />
       <Card>
         <div className="table-wrap">
           <table>
@@ -40,7 +40,7 @@ export function UploadDetail() {
   const b = data.batch;
   return (
     <>
-      <PageHead crumbs={[{ to: "/uploads", label: "Data uploads" }]} title={b.filename} sub={`${b.dataset} · ${b.layout ?? ""} layout`} />
+      <PageHead crumbs={[{ to: "/uploads", label: "Excel upload" }]} title={b.filename} sub={`${b.dataset} · ${b.layout ?? ""} layout`} />
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Kpi tone="accent" label="Rows in file" value={b.rows_total} />
         <Kpi label="Used as is" value={b.rows_ok} />

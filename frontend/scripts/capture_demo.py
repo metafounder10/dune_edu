@@ -7,6 +7,7 @@ anywhere without the engine. All data is the made-up sample school.
 """
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -64,6 +65,37 @@ with httpx.Client(base_url=BASE + "/api", timeout=60) as c:
             R["/teachers"] = get("/teachers")
             for e in exams:
                 R[f"/teachers?exam={e}"] = get(f"/teachers?exam={e}")
+            R["/exams"] = get("/exams")
+            R["/manage/users"] = get("/manage/users")
+            if "/attendance-data" not in shared:
+                # every register as one letter per student per school day: P present, A absent, L late, V leave
+                ov = get("/attendance")
+                code = {"present": "P", "absent": "A", "late": "L", "leave": "V"}
+                days, by_student, marked = [], {}, {}
+                d0, d1 = date(2026, 6, 1), date.fromisoformat(ov["day"])
+                taken_days: dict[str, dict] = {}
+                while d0 <= d1:
+                    if d0.weekday() < 5:
+                        for sec in meta["sections"]:
+                            r = get(f"/register?section={sec['section_id']}&day={d0.isoformat()}")
+                            if r["taken"]:
+                                taken_days.setdefault(d0.isoformat(), {})[sec["section_id"]] = r
+                    d0 += timedelta(days=1)
+                days = sorted(taken_days)
+                for i, day in enumerate(days):
+                    for sec, r in taken_days[day].items():
+                        marked.setdefault(sec, {})[day] = [r["marked_by"], r["marked_at"]]
+                        for st in r["students"]:
+                            by_student.setdefault(st["admission_no"], ["-"] * len(days))[i] = code[st["status"]]
+                shared["/attendance-data"] = {"days": days, "by_student": {k: "".join(v) for k, v in by_student.items()},
+                                              "marked": {s: {d: v for d, v in m.items() if d == days[-1]} for s, m in marked.items()},
+                                              "min_pct": ov["min_pct"], "watch_pct": ov["watch_pct"]}
+                remarks = {}
+                for adm in visible:
+                    rc = get(f"/students/{adm}/report")
+                    if rc.get("remark"):
+                        remarks[f"{adm}|{rc['exam_code']}"] = rc["remark"]
+                shared["/remarks"] = remarks
             R["/uploads"] = get("/uploads")
             for b in R["/uploads"]:
                 shared.setdefault(f"/uploads/{b['batch_id']}", get(f"/uploads/{b['batch_id']}"))

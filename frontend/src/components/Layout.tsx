@@ -12,6 +12,8 @@ const I = {
   analytics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   school: "M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18",
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
+  marks: "M4 20h4l10-10-4-4L4 16zM13 7l4 4",
+  attendance: "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 14l2.5 2.5L16 12",
 };
 
 function Icon({ d }: { d: string }) {
@@ -31,11 +33,13 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
     links.push({ to: "/analytics", label: "Analytics", icon: I.analytics });
     links.push({ to: "/classes", label: "Classes", icon: I.classes });
     links.push({ to: "/students", label: "Students", icon: I.students });
+    links.push({ to: "/marks", label: "Enter marks", icon: I.marks });
+    links.push({ to: "/attendance", label: "Attendance", icon: I.attendance });
   }
   links.push({ to: "/ask", label: "Ask Dune", icon: I.ask });
   if (me.role === "admin") {
     links.push({ to: "/school", label: "School", icon: I.school });
-    links.push({ to: "/uploads", label: "Data uploads", icon: I.uploads });
+    links.push({ to: "/uploads", label: "Excel upload", icon: I.uploads });
   }
   return (
     <>

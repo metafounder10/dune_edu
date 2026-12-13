@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
-import { api, examName, fmtPct } from "../api";
+import { Link, useParams } from "react-router-dom";
+import { api, examName, fmtDay, fmtPct } from "../api";
 import { useAuth } from "../auth";
 import { PALETTE, Ring, TrendChart } from "../components/charts";
+import { StudentForm } from "../components/StudentForm";
 import { Attendance, Card, ErrorBox, Initials, Loading, PageHead, RiskChips } from "../components/ui";
 import { useMeta } from "../meta";
 import { useData } from "../useData";
@@ -17,6 +18,7 @@ export default function StudentView() {
   const edits = useData<any[]>(me?.role === "parent" ? null : `/students/${adm}/edits`);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [editDetails, setEditDetails] = useState(false);
   if (error) return <ErrorBox msg={error} />;
   if (!data) return <Loading />;
   const pass = meta?.pass_pct ?? 35;
@@ -40,7 +42,11 @@ export default function StudentView() {
       <PageHead crumbs={me?.role === "parent" ? [{ to: "/", label: "My ward" }] : [{ to: "/classes", label: "Classes" }, { to: `/classes/${s.section_id}`, label: s.section_id }]}
         title={<span className="profile"><Initials name={s.name} className="big-avatar" /><span>{s.name}<div className="meta" style={{ fontSize: 13, fontWeight: 400 }}>
           <span>Class {s.section_id}</span><span>{s.stream}</span><span>Admission {s.admission_no}</span>{s.roll_no && <span>Roll {s.roll_no}</span>}
-          {s.status === "left" && <span className="chip gray">Left school</span>}</div></span></span>} />
+          {s.status === "left" && <span className="chip gray">Left school</span>}</div></span></span>}
+        right={<div style={{ display: "flex", gap: 8 }}>
+          {me?.role === "admin" && <button className="btn" onClick={() => setEditDetails(true)}>Edit details</button>}
+          <Link className="btn primary" to={`/students/${adm}/report`}>Report card</Link>
+        </div>} />
       <div className="grid g-wide" style={{ marginBottom: 16 }}>
         <Card title="Progress across exams" sub={focus ? "Click the subject again to show overall only" : "Click a subject below to compare it"}>
           <TrendChart exams={allExams} pass={pass} series={series} />
@@ -65,6 +71,7 @@ export default function StudentView() {
           )}
         </Card>
       </div>
+      {data.attendance && data.attendance.days > 0 && <AttendanceCard a={data.attendance} />}
       <Card title="Marks" sub={editable.length ? `You can correct ${editable.length === subjects.length ? "any subject" : subjects.filter((x) => editable.includes(x.code)).map((x) => x.name).join(", ")} with the pencil` : "Marks out of the maximum shown"}>
         <div className="table-wrap">
           <table>
@@ -125,6 +132,8 @@ export default function StudentView() {
           </Card>
         </div>
       )}
+      {editDetails && <StudentForm initial={{ admission_no: s.admission_no, name: s.name, section_id: s.section_id, roll_no: s.roll_no, status: s.status }}
+        onClose={() => setEditDetails(false)} onSaved={() => { setEditDetails(false); reload(); }} />}
       {editing && <EditModal t={editing} adm={adm} name={s.name} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); edits.reload(); }} />}
     </>
   );
@@ -210,5 +219,39 @@ function TeachersCard({ rows, trends, admin, section }: { rows: any[]; trends: a
         </table>
       </div>
     </Card>
+  );
+}
+
+/** Term attendance for one student: the headline figure, month by month, and the last few school days. */
+export function AttendanceCard({ a, compact = false }: { a: any; compact?: boolean }) {
+  const tone = a.pct < 75 ? "bad" : a.pct < 85 ? "warn" : "good";
+  const DOT: Record<string, string> = { present: "P", absent: "A", late: "L", leave: "Lv" };
+  return (
+    <div style={{ marginBottom: compact ? 0 : 16 }}>
+      <Card title="Attendance this term" sub={`${a.present + a.late} of ${a.days} school days in class${a.pct < 75 ? " · below the 75% minimum" : ""}`}
+        right={<span className={`chip ${tone}`} style={{ fontSize: 14 }}>{fmtPct(a.pct)}</span>}>
+        <div className="att-grid">
+          <div className="att-nums">
+            <span><b>{a.absent}</b> absent</span><span><b>{a.late}</b> late</span><span><b>{a.leave}</b> on leave</span>
+          </div>
+          {!compact && a.by_month?.length > 0 && (
+            <div className="months">
+              {a.by_month.map((m: any) => (
+                <div key={m.month} className="month" title={`${m.present + m.late} of ${m.days} days`}>
+                  <span className={`chip ${m.pct < 75 ? "bad" : m.pct < 85 ? "warn" : "gray"}`}>{fmtPct(m.pct, 0)}</span>
+                  <small>{new Date(m.month + "-15T12:00:00Z").toLocaleDateString("en-IN", { month: "short" })}</small>
+                </div>
+              ))}
+            </div>
+          )}
+          {a.recent?.length > 0 && (
+            <div>
+              <small className="muted">Last {a.recent.length} school days</small>
+              <div className="dots">{a.recent.map((r: any) => <i key={r.day} className={r.status} title={`${fmtDay(r.day)}: ${r.status}`}>{DOT[r.status]}</i>)}</div>
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }

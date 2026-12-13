@@ -9,6 +9,9 @@ import { Loading } from "./components/ui";
 import { MetaProvider } from "./meta";
 import AnalyticsPage from "./pages/Analytics";
 import AskPage from "./pages/Ask";
+import AttendancePage, { RegisterPage } from "./pages/Attendance";
+import MarksPage from "./pages/Marks";
+import ReportCardPage from "./pages/ReportCard";
 import { ClassesPage, ClassView } from "./pages/Classes";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
@@ -34,6 +37,10 @@ function App() {
           {me.role !== "parent" && <Route path="/classes/:id" element={<ClassView />} />}
           {me.role !== "parent" && <Route path="/students" element={<StudentsPage />} />}
           <Route path="/students/:adm" element={<StudentView />} />
+          <Route path="/students/:adm/report" element={<ReportCardPage />} />
+          {me.role !== "parent" && <Route path="/marks" element={<MarksPage />} />}
+          {me.role !== "parent" && <Route path="/attendance" element={<AttendancePage />} />}
+          {me.role !== "parent" && <Route path="/attendance/:id" element={<RegisterPage />} />}
           <Route path="/ask" element={<AskPage />} />
           {me.role === "admin" && <Route path="/school" element={<SchoolPage />} />}
           {me.role === "admin" && <Route path="/uploads" element={<UploadsPage />} />}

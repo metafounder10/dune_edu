@@ -2,6 +2,7 @@
 // so the screens can be clicked through without the engine or backend. Corrections made here live
 // only in this browser tab.
 import { ApiError } from "../api";
+import { opsApi, studentAttendance } from "./ops";
 
 type Dict = Record<string, any>;
 let store: { users: Dict; shared: Dict } | null = null;
@@ -122,6 +123,10 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
   await new Promise((r) => setTimeout(r, 120));
   if (path === "/auth/login") {
     const u = users[opts.body?.username];
+    const made = Object.values(users).flatMap((x: any) => x.routes["/manage/users"] ?? []).find((x: any) => x.username === opts.body?.username && !users[x.username]);
+    if (made) throw new ApiError(401, "New sign-ins work in the live app. The preview signs in only the sample people listed below.");
+    const off = Object.values(users).flatMap((x: any) => x.routes["/manage/users"] ?? []).find((x: any) => x.username === opts.body?.username && !x.active);
+    if (off) throw new ApiError(401, "This sign-in has been switched off by the school");
     if (!u || opts.body?.password !== "demo123") throw new ApiError(401, "Wrong username or password");
     current = opts.body.username;
     return { token: current, user: u.me };
@@ -135,6 +140,14 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
     const hit = Object.keys(u.ask).find((k) => k.toLowerCase() === q.toLowerCase());
     if (hit) return u.ask[hit];
     return { answer: "This preview can answer the suggested questions only. The live app answers any question about the results you can see.", rows: [] };
+  }
+  const op = opsApi({ users, shared, me, u }, path, opts);
+  if (op) return op.value;
+  if (path === "/home" && me.role === "parent") {
+    const h = u.routes["/home"];
+    return { ...h, children: h.children.map((d: Dict) => ({ ...shared[`/students/${d.student.admission_no}`] ?? d, ...d,
+      exams: shared[`/students/${d.student.admission_no}`]?.exams ?? d.exams, attendance: studentAttendance({ users, shared, me, u } as any, d.student.admission_no) }))
+      .filter((d: Dict) => u.visible.includes(d.student.admission_no)) };
   }
   if (path === "/uploads" && opts.method === "POST") throw new ApiError(400, "Uploads are switched off in the preview");
   if (path === "/marks") {
@@ -178,7 +191,7 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
     // Teacher rankings are for the principal and correspondent only; others see who teaches each subject.
     const teachers = me.role === "admin" ? d.teachers
       : (d.teachers ?? []).map((t: Dict) => ({ subject_code: t.subject_code, subject_name: t.subject_name, staff_code: t.staff_code, teacher: t.teacher }));
-    return { ...d, teachers, editable_subjects: editableFor(me, d) };
+    return { ...d, teachers, editable_subjects: editableFor(me, d), attendance: studentAttendance({ users, shared, me, u } as any, st[1]) };
   }
   if (path.startsWith("/uploads/") && shared[path]) return shared[path];
   throw new ApiError(404, "Not available in the preview");

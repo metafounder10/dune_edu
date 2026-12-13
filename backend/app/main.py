@@ -210,6 +210,10 @@ def school(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
                                                "username": logins.get(a["staff_code"]), "classes": []})
         t["classes"].append({"section_id": a["section_id"], "subject_code": a["subject_code"],
                              "subject_name": names.get(a["subject_code"], a["subject_code"])})
+    for t in m["teachers"]:
+        if t.get("active", True) and t["staff_code"] not in staff:
+            staff[t["staff_code"]] = {"staff_code": t["staff_code"], "teacher": t["name"],
+                                      "username": logins.get(t["staff_code"]), "classes": []}
     for t in staff.values():
         t["classes"].sort(key=lambda c: (c["subject_name"], c["section_id"]))
         t["subjects"] = sorted({c["subject_name"] for c in t["classes"]})
@@ -219,7 +223,9 @@ def school(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
         if s.get("status") != "left":
             counts[s["section_id"]] = counts.get(s["section_id"], 0) + 1
     sections = [{**s, "students": counts.get(s["section_id"], 0),
-                 "teachers": sorted(({"subject_name": names.get(a["subject_code"], a["subject_code"]), "teacher": tname.get(a["staff_code"])}
+                 "class_teacher": next((c["staff_code"] for c in m["class_teachers"] if c["section_id"] == s["section_id"]), None),
+                 "teachers": sorted(({"subject_code": a["subject_code"], "subject_name": names.get(a["subject_code"], a["subject_code"]),
+                                      "staff_code": a["staff_code"], "teacher": tname.get(a["staff_code"])}
                                      for a in m["assignments"] if a["section_id"] == s["section_id"]),
                                     key=lambda x: x["subject_name"])} for s in m["sections"]]
     parents = []

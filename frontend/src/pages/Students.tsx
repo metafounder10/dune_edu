@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "../auth";
+import { StudentForm } from "../components/StudentForm";
 import { Card, ErrorBox, Level, Loading, PageHead } from "../components/ui";
 import { useMeta } from "../meta";
 import { useData } from "../useData";
@@ -11,6 +13,8 @@ export default function StudentsPage() {
   const [sec, setSec] = useState("");
   const meta = useMeta();
   const nav = useNavigate();
+  const { me } = useAuth();
+  const [adding, setAdding] = useState(false);
   const all = useData<any[]>("/students");
   const risk = useData<any[]>("/attention");
   const byAdm = useMemo(() => new Map((risk.data ?? []).map((r) => [r.admission_no, r])), [risk.data]);
@@ -27,8 +31,9 @@ export default function StudentsPage() {
   return (
     <>
       <PageHead title="Students" sub={`${all.data.length} students you can see`}
-        right={<div className="seg"><button className={tab === "all" ? "on" : ""} onClick={() => setTab("all")}>All students</button>
-          <button className={tab === "risk" ? "on" : ""} onClick={() => setTab("risk")}>Needs attention ({risk.data?.length ?? "…"})</button></div>} />
+        right={<div style={{ display: "flex", gap: 8 }}>{me?.role === "admin" && <button className="btn primary" onClick={() => setAdding(true)}>Add a student</button>}<div className="seg"><button className={tab === "all" ? "on" : ""} onClick={() => setTab("all")}>All students</button>
+          <button className={tab === "risk" ? "on" : ""} onClick={() => setTab("risk")}>Needs attention ({risk.data?.length ?? "…"})</button></div></div>} />
+      {adding && <StudentForm onClose={() => setAdding(false)} onSaved={(r: any) => { setAdding(false); nav(`/students/${r.admission_no}`); }} />}
       <Card>
         <div style={{ display: "flex", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
           {tab === "all" && <input placeholder="Search by name or admission number" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, minWidth: 220 }} />}
