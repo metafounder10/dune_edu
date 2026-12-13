@@ -21,6 +21,10 @@ def teacher_assignments(user: User) -> list[dict]:
     return [a for a in meta()["assignments"] if a["staff_code"] == user.staff_code]
 
 
+def class_of(user: User) -> list[str]:
+    return sorted(c["section_id"] for c in meta().get("class_teachers", []) if c["staff_code"] == user.staff_code)
+
+
 def scope_for(user: User) -> dict:
     if user.role == "admin":
         return {"role": "admin", "user": user.username}
@@ -28,5 +32,6 @@ def scope_for(user: User) -> dict:
         mine = teacher_assignments(user)
         return {"role": "teacher", "user": user.username,
                 "sections": sorted({a["section_id"] for a in mine}),
-                "teaches": [[a["section_id"], a["subject_code"]] for a in mine]}
+                "teaches": [[a["section_id"], a["subject_code"]] for a in mine],
+                "class_of": class_of(user)}
     return {"role": "parent", "user": user.username, "students": [c.admission_no for c in user.children]}

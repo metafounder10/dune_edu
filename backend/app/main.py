@@ -20,6 +20,7 @@ from .db import create_all, get_db
 from .models import User
 from .scopes import meta, scope_for, teacher_assignments
 from .security import check_password, current_user, make_token
+from .manage import router as manage_router
 
 
 @asynccontextmanager
@@ -29,6 +30,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="dune_edu", version="0.1.0", lifespan=lifespan)
+app.include_router(manage_router)
 
 
 # ------------------------------------------------------------------ auth
@@ -50,6 +52,7 @@ def _me(user: User) -> dict:
            "title": user.title, "school": get_settings().school_name}
     if user.role == "teacher":
         out["assignments"] = teacher_assignments(user)
+        out["class_of"] = scope_for(user)["class_of"]
     if user.role == "parent":
         out["children"] = [c.admission_no for c in user.children]
     return out
@@ -80,10 +83,17 @@ def get_meta(user: User = Depends(current_user)) -> dict:
     elif sc["role"] == "parent":
         sections = []
     teachers = {t["staff_code"]: t["name"] for t in m["teachers"]}
-    return {"academic_year": m["academic_year"], "pass_pct": m["pass_pct"], "exams": m["exams"],
-            "subjects": m["subjects"], "sections": sections,
-            "assignments": [{**a, "teacher": teachers.get(a["staff_code"])} for a in m["assignments"]
-                            if sc["role"] == "admin" or a["section_id"] in {s["section_id"] for s in sections}]}
+    secs = {s["section_id"] for s in sections}
+    out = {"academic_year": m["academic_year"], "pass_pct": m["pass_pct"], "exams": m["exams"],
+           "all_exams": m.get("all_exams", m["exams"]), "subjects": m["subjects"], "sections": sections,
+           "assignments": [{**a, "teacher": teachers.get(a["staff_code"])} for a in m["assignments"]
+                           if sc["role"] == "admin" or a["section_id"] in secs],
+           "class_teachers": [{**c, "teacher": teachers.get(c["staff_code"])} for c in m.get("class_teachers", [])
+                              if sc["role"] == "admin" or c["section_id"] in secs],
+           "class_of": sc.get("class_of", [])}
+    if sc["role"] == "admin":
+        out["teachers"] = m["teachers"]
+    return out
 
 
 def _pct(v) -> str:
