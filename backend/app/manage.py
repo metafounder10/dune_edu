@@ -369,7 +369,7 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
     if len(body.new) < 8:
         raise HTTPException(422, "Use at least 8 characters")
     if check_password(body.new, user.password_hash):
-        raise HTTPException(422, "Pick a password different from the temporary one")
+        raise HTTPException(422, "Pick a password different from the one you have now")
     user.password_hash = hash_password(body.new)
     user.must_change = False
     db.commit()

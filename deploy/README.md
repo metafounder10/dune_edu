@@ -8,14 +8,30 @@ and a fixed address on the school network so teachers can open it from their pho
 ## 1. First install
 
 ```
-git clone https://github.com/metafounder10/dune_v1.git
-git clone https://github.com/metafounder10/dune_edu.git
+git clone -b phase1-school-pilot https://github.com/metafounder10/dune_v1.git
+git clone -b phase1-school-pilot https://github.com/metafounder10/dune_edu.git
 cd dune_edu/deploy
 cp .env.example .env        # change every value marked CHANGE, and set SCHOOL_NAME and TENANT_ID
 docker compose up -d --build
 ```
 
-Open `http://<this computer's address>:8080`. The two repos must sit side by side (the engine is built from `../../dune_v1`).
+`dune_v1` is a private repo, so this computer needs a GitHub sign-in that can read it (for example `gh auth login`).
+Without one, clone both folders on a laptop that has access and copy them over.
+
+The first build downloads about 1 GB and takes a few minutes. Open `http://<this computer's address>:8080`.
+The two repos must sit side by side (the engine is built from `../../dune_v1`).
+
+To make secret values for `.env`, run `openssl rand -hex 24` once for each.
+
+**Check the install** before anyone uses it:
+
+```
+docker compose ps                       # db shows (healthy); dune and app show Up
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/    # 200
+```
+
+Then open the address from a teacher's phone on the school Wi-Fi. If the computer opens it but phones can't,
+the computer's firewall is blocking port 8080.
 
 ## 2. The first sign-in
 
