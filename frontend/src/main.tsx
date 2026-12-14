@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { DEMO } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import { DemoBar } from "./components/DemoBar";
@@ -27,9 +27,12 @@ const Router = DEMO ? MemoryRouter : BrowserRouter;
 
 function App() {
   const { me, loading } = useAuth();
+  const loc = useLocation();
+  const nav = useNavigate();
   if (loading) return <Loading />;
   if (!me) return <Routes><Route path="*" element={<Login />} /></Routes>;
   if (me.must_change) return <FirstPassword />;
+  if (loc.pathname === "/password") return <FirstPassword change onDone={() => nav("/")} />;
   return (
     <MetaProvider key={me.id}>
       <Layout banner={DEMO ? <DemoBar /> : undefined}>

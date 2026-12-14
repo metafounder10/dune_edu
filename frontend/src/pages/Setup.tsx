@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, DEMO } from "../api";
+import { api, DEMO, tokenStore } from "../api";
 import { Card, ErrorBox, Kpi, Loading, PageHead } from "../components/ui";
 import { metaBus } from "../meta";
 import { useData } from "../useData";
@@ -31,7 +31,7 @@ export default function SetupPage() {
       {tab === "school" && <SchoolTab />}
       {tab === "calendar" && <CalendarTab />}
       {tab === "classes" && <ClassesTab />}
-      {tab === "import" && <ImportTab initial={(params.get("kind") as Kind) || "students"} />}
+      {tab === "import" && <ImportTab initial={(params.get("kind") as Kind) || "teachers"} />}
       {tab === "signins" && <SignInsTab go={go} />}
     </>
   );
@@ -327,33 +327,60 @@ function ClassesTab() {
 
 /* ------------------------------------------------------------------ import */
 type Kind = "students" | "teachers" | "subject-teachers" | "parents";
-const KINDS: Record<Kind, { label: string; about: string; header: string[]; sample: string[][] }> = {
-  students: { label: "Students", about: "One row per student. A class that doesn't exist yet is added for you.",
-    header: ["Admission No", "Student Name", "Class", "Roll No"], sample: [["16001", "A. Example", "11-A", "1"], ["16002", "B. Example", "11-A", "2"]] },
-  teachers: { label: "Teachers", about: "The staff list. Staff codes must be unique.",
-    header: ["Staff Code", "Teacher Name", "Email"], sample: [["T101", "Mrs. A. Example", ""], ["T102", "Mr. B. Example", ""]] },
-  "subject-teachers": { label: "Subject teachers", about: "Who teaches which subject in which class.",
-    header: ["Staff Code", "Class", "Subject"], sample: [["T101", "11-A", "Physics"], ["T102", "11-A", "Chemistry"]] },
-  parents: { label: "Parents", about: "One row per child. A parent with two children gets one sign-in for both.",
-    header: ["Parent Name", "Admission No", "Relation", "Mobile"], sample: [["Mrs. A. Example", "16001", "Mother", ""], ["Mrs. A. Example", "16002", "Mother", ""]] },
+type Col = [name: string, required: boolean, note: string];
+// Same columns as the Excel templates the server makes (backend app/setup.py TEMPLATES).
+const KINDS: Record<Kind, { label: string; about: string; columns: Col[] }> = {
+  teachers: { label: "Teachers", about: "The staff list. Each teacher's staff code becomes their username.", columns: [
+    ["Staff Code", true, "The school's own code. Unique. It becomes their username."],
+    ["Teacher Name", true, "As the school writes it. Tamil script is fine."],
+    ["Email", false, "Optional."]] },
+  students: { label: "Students", about: "One row per student, in classes already set up.", columns: [
+    ["Admission No", true, "From the admission register. One row per student."],
+    ["Student Name", true, "As the school writes it. Tamil script is fine."],
+    ["Class", true, "A class already set up: 11-A, 11A or XI-A."],
+    ["Roll No", false, "Optional."],
+    ["Status", false, "Leave blank. Left or TC for a student who has left."]] },
+  "subject-teachers": { label: "Subject teachers", about: "Who teaches which subject in which class.", columns: [
+    ["Staff Code", true, "A teacher already in the teachers list."],
+    ["Class", true, "A class already set up, written 11-A."],
+    ["Subject", true, "One of that class's group subjects. Maths, Phy or Accts are fine."]] },
+  parents: { label: "Parents", about: "One row per child. A parent with two children gets one sign-in for both.", columns: [
+    ["Parent Name", true, "One row per child."],
+    ["Admission No", true, "The child's admission number, as in the students list."],
+    ["Relation", false, "Mother, Father or Guardian."],
+    ["Mobile", false, "10 digits. It becomes their username; without one it is p + admission number."]] },
 };
 
-// Preview only: a small made-up file for each list, with a few mistakes so the check has something to show.
+// Preview only: a small made-up file for each list, with the mistakes schools really make, so the check has
+// something to show: blank cells, a class typed wrong, the same row twice, Tamil script, a short mobile number.
 const SAMPLE_FILE: Record<Kind, string> = {
-  students: "Admission No,Student Name,Class,Roll No\n19101,S. Example One,11-A,\n19102,,11-A,\n19103,T. Example,11-Z,\n19104,U. Example,11-B,1\n",
-  teachers: "Staff Code,Teacher Name,Email\nT101,Mrs. A. Example,\nT102,,\n",
-  "subject-teachers": "Staff Code,Class,Subject\nT008,11-B,Mathematics\nT999,11-A,Chemistry\nT008,11-A,Accountancy\n",
-  parents: "Parent Name,Admission No,Relation,Mobile\nMrs. P. Example,15020,Mother,9000000001\nMrs. P. Example,15021,Mother,9000000001\nMr. Q. Example,99999,Father,\n,15022,,\n",
+  teachers: "Staff Code,Teacher Name,Email\nT101,Mrs. A. Example,\nT102,,\nT103,திருமதி இ. எடுத்துக்காட்டு,not-an-email\nT101,Mrs. A. Example,\n",
+  students: "Admission No,Student Name,Class,Roll No\n19101,S. Example One,11-A,\n19102,,11-A,\n19103,T. Example,11-Z,\n19104,U. Example,xi b,1\n19105,வ. எடுத்துக்காட்டு,11-B,2\n19104,U. Example,xi b,1\n",
+  "subject-teachers": "Staff Code,Class,Subject\nT008,11-B,Mathematics\nT999,11-A,Chemistry\nT008,11-A,Accountancy\nT008,11-Q,Physics\n",
+  parents: "Parent Name,Admission No,Relation,Mobile\nMrs. P. Example,15020,Mother,90000 00001\nP. Example,15021,Mother,+91 9000000001\nMr. Q. Example,99999,Father,\n,15022,,\nMr. R. Example,15023,Father,12345\n",
 };
 
-function downloadTemplate(kind: Kind) {
-  const k = KINDS[kind];
-  const csv = [k.header, ...k.sample].map((r) => r.map((c) => (/[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\r\n");
+async function downloadTemplate(kind: Kind) {
+  const t = tokenStore.get();
+  const r = await fetch(`/api/setup/templates/${kind}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (!r.ok) throw new Error("Could not make the template");
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = `${kind}-template.csv`;
+  a.href = URL.createObjectURL(await r.blob());
+  a.download = `${kind}-template.xlsx`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function ColumnsGuide({ kind }: { kind: Kind }) {
+  return (
+    <div className="table-wrap" style={{ margin: "4px 0 12px" }}>
+      <table>
+        <thead><tr><th>Column</th><th>Needed?</th><th>What goes in it</th></tr></thead>
+        <tbody>{KINDS[kind].columns.map(([n, req, note]) => (
+          <tr key={n}><td><b>{n}</b></td><td>{req ? <span className="chip info">Yes</span> : <span className="muted">Optional</span>}</td><td className="small">{note}</td></tr>))}</tbody>
+      </table>
+    </div>
+  );
 }
 
 function ImportTab({ initial }: { initial: Kind }) {
@@ -391,13 +418,14 @@ function ImportTab({ initial }: { initial: Kind }) {
         <div className="seg" style={{ marginBottom: 12 }}>
           {(Object.keys(KINDS) as Kind[]).map((x) => <button key={x} className={kind === x ? "on" : ""} onClick={() => { setKind(x); setFile(null); reset(); }}>{KINDS[x].label}</button>)}
         </div>
-        <p className="small" style={{ marginTop: 0 }}>{k.about} Columns: <b>{k.header.join(", ")}</b>.</p>
+        <p className="small" style={{ marginTop: 0 }}>{k.about} The first row of the file holds the column names.</p>
+        <ColumnsGuide kind={kind} />
         <div className="form">
           <label>Excel or CSV file
             <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.txt" onChange={(e) => { setFile(e.target.files?.[0] ?? null); reset(); }} /></label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button className="btn primary" disabled={busy || !file} onClick={() => send(true)}>{busy && !report ? "Checking…" : "Check file"}</button>
-            {!DEMO && <button className="btn" onClick={() => downloadTemplate(kind)}>Download template</button>}
+            {!DEMO && <button className="btn" onClick={() => downloadTemplate(kind).catch((e) => setErr(e.message))}>Download Excel template</button>}
             {DEMO && <button className="btn" disabled={busy} onClick={() => {
               const f = new File([SAMPLE_FILE[kind]], `sample-${kind}.csv`, { type: "text/csv" });
               setFile(f); reset(); send(true, f);
@@ -431,7 +459,7 @@ function ImportTab({ initial }: { initial: Kind }) {
             {report.preview?.length > 0 && (
               <div className="small" style={{ marginBottom: 12 }}><b>Parents who will get a sign-in</b>
                 <ul style={{ margin: "6px 0", paddingLeft: 18 }}>{report.preview.map((p: any) => (
-                  <li key={p.name}>{p.name}: {p.children.map((c: any) => `${c.name} (${c.section_id})`).join(", ")}</li>))}
+                  <li key={p.name}>{p.name} <span className="muted">(username <code>{p.username}</code>)</span>: {p.children.map((c: any) => `${c.name} (${c.section_id})`).join(", ")}</li>))}
                   {report.parents > report.preview.length && <li className="muted">and {report.parents - report.preview.length} more</li>}</ul></div>
             )}
             {good > 0
@@ -445,6 +473,7 @@ function ImportTab({ initial }: { initial: Kind }) {
         {saved && (
           <div className="okbox" style={{ marginTop: 14 }}>
             Saved {what(kind === "parents" ? saved.records_written ?? 0 : saved.rows_ok + saved.rows_warned)} from {file?.name}.
+            {saved.children_added > 0 && <> Also linked {saved.children_added} more child{saved.children_added === 1 ? "" : "ren"} to parents who already sign in.</>}
             {saved.slips?.length > 0 && <> <button className="btn link" onClick={() => setSlips(saved.slips)}>Print sign-in slips again</button></>}
           </div>
         )}
@@ -550,7 +579,7 @@ export function SlipSheet({ slips, onClose }: { slips: Slip[]; onClose: () => vo
             <div className="slip-head"><b>{name}</b><span>Dune Edu sign-in</span></div>
             <div className="slip-who"><b>{s.name}</b><span>{ROLE[s.role] ?? s.role}{s.detail ? ` · ${s.detail}` : ""}</span></div>
             <div className="secret"><span>Username</span><code>{s.username}</code><span>Temporary password</span><code>{s.password}</code></div>
-            <div className="slip-foot">Sign in at the school's Dune Edu address. You'll be asked to choose your own password straight away. Keep this slip private.</div>
+            <div className="slip-foot">{s.role === "parent" && /^\d{10}$/.test(s.username) ? "Your username is your mobile number. " : ""}Sign in at the school's Dune Edu address. You'll be asked to choose your own password straight away. Keep this slip private.</div>
           </div>
         ))}
       </div>

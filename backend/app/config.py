@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     jwt_hours: int = 12
     # Password given to every seeded demo account. Demo only.
     demo_password: str = "demo123"
+    # Show the demo-account buttons on the sign-in page. Only for the made-up demo school, never an install.
+    demo_accounts: bool = False
+    # Wrong passwords allowed per username (and per address) before sign-in pauses for lockout_minutes.
+    max_wrong_tries: int = 5
+    lockout_minutes: int = 15
 
 
 @lru_cache

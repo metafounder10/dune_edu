@@ -121,7 +121,9 @@ function analytics(u: Dict, shared: Dict, q: URLSearchParams) {
 export async function demoApi(path: string, opts: { method?: string; body?: any }): Promise<any> {
   const { users, shared } = await load();
   await new Promise((r) => setTimeout(r, 120));
+  if (path === "/public") return { school: shared["/setup-data"]?.school?.name ?? "Sample school", demo: true };
   if (path === "/auth/login") {
+    opts.body = { ...opts.body, username: String(opts.body?.username ?? "").trim().toLowerCase() };
     const u = users[opts.body?.username];
     const made = Object.values(users).flatMap((x: any) => x.routes["/manage/users"] ?? []).find((x: any) => x.username === opts.body?.username && !users[x.username]);
     if (made) throw new ApiError(401, "New sign-ins work in the live app. The preview signs in only the sample people listed below.");
@@ -135,6 +137,11 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
   if (!u) throw new ApiError(401, "Please sign in");
   const me = u.me;
   if (path === "/me") return me;
+  if (path === "/me/password") {
+    if (opts.body?.current !== undefined && opts.body.current !== "demo123") throw new ApiError(400, "Your current password is not right");
+    if (String(opts.body?.new ?? "").length < 8) throw new ApiError(422, "Use at least 8 characters");
+    return { ok: true, token: current, note: "The preview keeps demo123 so the sample sign-ins keep working." };
+  }
   if (path === "/ask") {
     const q = String(opts.body?.question ?? "").trim();
     const hit = Object.keys(u.ask).find((k) => k.toLowerCase() === q.toLowerCase());

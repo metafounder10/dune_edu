@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Initials } from "./ui";
 
@@ -12,6 +12,7 @@ const I = {
   analytics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   school: "M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18",
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
+  key: "M14 10a4 4 0 1 0-3.9 4H11v2h2v2h3v-3l-2.1-2.1A4 4 0 0 0 14 10z",
   marks: "M4 20h4l10-10-4-4L4 16zM13 7l4 4",
   attendance: "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 14l2.5 2.5L16 12",
   setup: "M9 4h6v3H9zM6 6H5v15h14V6h-1M8.5 12l2 2 4-4M8.5 17h7",
@@ -26,6 +27,7 @@ function Icon({ d }: { d: string }) {
 
 export function Layout({ children, banner }: { children: ReactNode; banner?: ReactNode }) {
   const { me, logout } = useAuth();
+  const nav = useNavigate();
   if (!me) return null;
   const links: { to: string; label: string; icon: string; end?: boolean }[] = [
     { to: "/", label: me.role === "parent" ? "My ward" : "Home", icon: I.home, end: true },
@@ -63,7 +65,8 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
           <div className="side-foot">
             <Initials name={me.name} />
             <span className="who"><b>{me.name}</b><small>{me.title}</small></span>
-            <button className="icon-btn" title="Sign out" onClick={logout}><Icon d={I.logout} /></button>
+            <button className="icon-btn" title="Change password" aria-label="Change password" onClick={() => nav("/password")}><Icon d={I.key} /></button>
+            <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={logout}><Icon d={I.logout} /></button>
           </div>
         </aside>
         <main className="main">{children}</main>

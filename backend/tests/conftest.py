@@ -59,3 +59,11 @@ def login(client, username):
     r = client.post("/api/auth/login", json={"username": username, "password": "demo123"})
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tries():
+    """Every test starts with no wrong sign-in tries counted (they all come from the same test address)."""
+    from app import main
+    main._wrong.clear()
+    yield

@@ -355,7 +355,8 @@ tr.row-off td { opacity: .55; }
 .rc-head .chip { font-size: 13px; padding: 5px 12px; }
 .rc-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .rc-facts small, .rc-summary small, .rc-remark > small { display: block; color: var(--ink-3); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 3px; }
-.rc-table { margin: 16px 0; }
+.rc-scroll { overflow-x: auto; }
+.rc-table { margin: 16px 0; min-width: 480px; }
 .rc-table th:first-child, .rc-table td:first-child { padding-left: 4px; }
 .rc-total td { border-top: 2px solid var(--line); background: #f8fafc; }
 .grade { display: inline-block; min-width: 30px; text-align: center; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: #eef1f6; }
@@ -406,4 +407,22 @@ tr.row-off td { opacity: .55; }
   body.printing-slips .shell, body.printing-slips .demo-bar { display: none !important; }
   .slip-sheet { position: static; background: #fff; padding: 0; overflow: visible; }
   .slips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+
+/* ---------- phones (parents mostly open the app here) */
+@media (max-width: 560px) {
+  .main { padding: 14px 10px 40px; }
+  .main h1 { font-size: 20px; }
+  .card { padding: 14px; }
+  .table-wrap { margin: 0 -14px; }
+  .login-art { display: none; }
+  .seg { display: flex; max-width: 100%; overflow-x: auto; }
+  .seg button { white-space: nowrap; }
+  .filters { padding: 10px; gap: 8px; }
+  .filters label { flex: 1 1 140px; }
+  .filters select { min-width: 0; width: 100%; }
+  .brand-name small { display: none; }
+  .report { padding: 12px; }
+  .rc-table th:nth-child(2), .rc-table td:nth-child(2) { display: none; }   /* teacher's name: on the printed card only */
+  .rc-table { min-width: 0; }
 }

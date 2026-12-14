@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -26,8 +27,9 @@ def check_password(pw: str, hashed: str) -> bool:
 
 def make_token(user: User) -> str:
     s = get_settings()
-    payload = {"sub": str(user.id), "role": user.role,
-               "exp": datetime.now(timezone.utc) + timedelta(hours=s.jwt_hours)}
+    now = datetime.now(timezone.utc)
+    payload = {"sub": str(user.id), "role": user.role, "iat": int(now.timestamp()), "sk": user.session_key or "",
+               "exp": now + timedelta(hours=s.jwt_hours)}
     return jwt.encode(payload, s.jwt_secret, algorithm="HS256")
 
 
@@ -41,4 +43,12 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
     user = db.get(User, int(data["sub"]))
     if user is None or not user.active:
         raise HTTPException(401, "Account not found")
+    if data.get("sk", "") != (user.session_key or ""):
+        raise HTTPException(401, "Your password was changed; please sign in again")
     return user
+
+
+def password_changed(user: User) -> None:
+    """Record a new or reset password. Earlier sign-ins on other phones and computers stop working."""
+    user.pw_changed_at = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    user.session_key = secrets.token_hex(8)   # every earlier token carries the old key, so they stop working

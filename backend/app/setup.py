@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import dune_client as dune
 from .db import get_db
-from .manage import _admin, _body, _roster, _staff, _suggest, _temp_password, _today
+from .manage import _admin, _body, _roster, _staff, _temp_password, _today, mobile, parent_username, teacher_username
 from .models import GuardianLink, User
 from .scopes import meta, school_profile
 from .security import current_user, hash_password
@@ -156,10 +156,11 @@ def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) ->
     rows, columns = _parent_rows(data, filename)
     roster = _roster(user)
     existing = {u.username for u in db.scalars(select(User)).all()}
-    linked = {(u.display_name.lower(), c.admission_no) for u in db.scalars(
-        select(User).where(User.tenant_id == user.tenant_id, User.role == "parent")).all() for c in u.children}
+    parents = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.role == "parent")).all()
+    linked = {(u.display_name.lower(), c.admission_no) for u in parents for c in u.children}
+    by_phone = {u.phone or u.username: u for u in parents if (u.phone or mobile(u.username))}
     groups: "OrderedDict[tuple, dict]" = OrderedDict()
-    issues, ok, rejected, skipped = [], 0, 0, 0
+    issues, ok, rejected, skipped, warned_rows = [], 0, 0, 0, set()
     for n, r in rows:
         name = re.sub(r"\s+", " ", r.get("parent_name", "")).strip()
         adm = r.get("admission_no", "").strip()
@@ -176,18 +177,30 @@ def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) ->
             rejected += 1
             issues.append({"row": n, "status": "rejected", "issues": [{"level": "error", "message": p} for p in probs]})
             continue
-        if (name.lower(), adm) in linked:
+        phone_raw = (r.get("phone") or "").strip()
+        phone = mobile(phone_raw)
+        known = by_phone.get(phone) if phone else None
+        if (name.lower(), adm) in linked or (known and adm in [c.admission_no for c in known.children]):
             skipped += 1
             issues.append({"row": n, "status": "skipped",
                            "issues": [{"level": "info", "message": f"{name} already signs in for {roster[adm]['name']}"}]})
             continue
-        key = (name.lower(), _key(r.get("phone")))
-        g = groups.setdefault(key, {"name": name, "phone": r.get("phone") or None, "username": r.get("username") or None,
-                                    "children": [], "rows": []})
-        if adm in [c["admission_no"] for c in g["children"]]:
+        # One sign-in per mobile: mother and father sharing a phone, or the same parent spelt two ways.
+        key = ("m", phone) if phone else ("n", name.lower())
+        if key in groups and adm in [c["admission_no"] for c in groups[key]["children"]]:
             skipped += 1
             issues.append({"row": n, "status": "skipped", "issues": [{"level": "info", "message": "Same child listed twice"}]})
             continue
+        if phone_raw and not phone:
+            warned_rows.add(n)
+            issues.append({"row": n, "status": "warned", "issues": [{"level": "warning", "message":
+                           f"Mobile '{phone_raw}' isn't a 10-digit number; their username will be p{adm} instead"}]})
+        g = groups.setdefault(key, {"name": name, "phone": phone, "username": r.get("username") or None,
+                                    "existing": known, "children": [], "rows": []})
+        if phone and g["name"].lower() != name.lower() and n not in warned_rows:
+            warned_rows.add(n)
+            issues.append({"row": n, "status": "warned", "issues": [{"level": "warning", "message":
+                           f"Mobile {phone} is also listed for {g['name']}; they share one sign-in"}]})
         g["children"].append({"admission_no": adm, "name": roster[adm]["name"], "section_id": roster[adm]["section_id"],
                               "relation": (r.get("relation") or "parent").lower()[:32]})
         g["rows"].append(n)
@@ -201,20 +214,31 @@ def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) ->
                 g["username"] = None
             else:
                 existing.add(u)
-    out = {"dataset": "parents", "columns": columns, "rows_total": len(rows), "rows_ok": ok, "rows_rejected": rejected,
-           "rows_skipped": skipped, "rows_warned": 0, "rows": sorted(issues, key=lambda x: x["row"]),
-           "parents": len(groups), "file_issues": []}
+    warned = len(warned_rows & {n for g in groups.values() for n in g["rows"]})
+    out = {"dataset": "parents", "columns": columns, "rows_total": len(rows), "rows_ok": ok - warned,
+           "rows_rejected": rejected, "rows_skipped": skipped, "rows_warned": warned,
+           "rows": sorted(issues, key=lambda x: x["row"]),
+           "parents": len([g for g in groups.values() if not g["existing"]]), "file_issues": [],
+           "children_added": sum(len(g["children"]) for g in groups.values() if g["existing"])}
     out["status"] = ("rejected" if not groups else "partial" if rejected else "accepted")
     if not save:
         out["status"] = "checked_" + out["status"]
-        out["preview"] = [{"name": g["name"], "children": g["children"]} for g in list(groups.values())[:8]]
+        out["preview"] = [{"name": g["name"], "children": g["children"], "username": g["username"] or
+                           (g["existing"].username if g["existing"] else None) or g["phone"] or
+                           f"p{g['children'][0]['admission_no']}"} for g in list(groups.values())[:8]]
         return out
-    slips = []
+    slips, added = [], 0
     for g in groups.values():
+        if g["existing"]:
+            # A brother or sister joined later: link them to the sign-in the parent already has.
+            g["existing"].children.extend(GuardianLink(admission_no=c["admission_no"], relation=c["relation"])
+                                          for c in g["children"])
+            added += len(g["children"])
+            continue
         pw = _temp_password()
-        uname = g["username"] or _suggest(g["name"], db)
+        uname = g["username"] or parent_username(g["phone"], g["children"][0]["admission_no"], db)
         u = User(tenant_id=user.tenant_id, username=uname, password_hash=hash_password(pw), role="parent",
-                 display_name=g["name"], title="Parent", must_change=True)
+                 display_name=g["name"], title="Parent", must_change=True, phone=g["phone"])
         u.children = [GuardianLink(admission_no=c["admission_no"], relation=c["relation"]) for c in g["children"]]
         db.add(u)
         db.flush()
@@ -222,6 +246,7 @@ def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) ->
     db.commit()
     out["slips"] = slips
     out["records_written"] = len(slips)
+    out["children_added"] = added
     return out
 
 
@@ -286,7 +311,7 @@ def teacher_signins(body: BulkIn, user: User = Depends(current_user), db: Sessio
     for code in pick:
         t = gaps[code]
         pw = _temp_password()
-        u = User(tenant_id=user.tenant_id, username=_suggest(t["name"], db), password_hash=hash_password(pw),
+        u = User(tenant_id=user.tenant_id, username=teacher_username(code, db), password_hash=hash_password(pw),
                  role="teacher", display_name=t["name"], title="Teacher", staff_code=code, must_change=True)
         db.add(u)
         db.flush()
@@ -306,3 +331,76 @@ def readiness(user: User = Depends(current_user), db: Session = Depends(get_db))
     r["signins"] = {"admins": len(admins), "teachers_without": len(g["teachers_without"]),
                     "students_without_parent": g["students_without_parent"], "never_signed_in": len(g["never_signed_in"])}
     return r
+
+
+# ------------------------------------------------------------------ Excel templates
+# column, required, what goes in it, example rows (made-up)
+TEMPLATES: dict[str, dict] = {
+    "teachers": {"title": "Teachers", "columns": [
+        ("Staff Code", True, "The school's own code for the teacher. Unique. It becomes their username."),
+        ("Teacher Name", True, "As the school writes it. Tamil script is fine."),
+        ("Email", False, "Optional.")],
+        "rows": [["T101", "Mrs. A. Example", ""], ["T102", "Mr. B. Example", ""]]},
+    "students": {"title": "Students", "columns": [
+        ("Admission No", True, "From the admission register. One row per student."),
+        ("Student Name", True, "As the school writes it. Tamil script is fine."),
+        ("Class", True, "A class already set up, written 11-A, 11A or XI-A."),
+        ("Roll No", False, "Optional."),
+        ("Status", False, "Leave blank. Write Left or TC for a student who has left.")],
+        "rows": [["16001", "A. Example", "11-A", "1", ""], ["16002", "B. Example", "11-A", "2", ""]]},
+    "subject-teachers": {"title": "Subject teachers", "columns": [
+        ("Staff Code", True, "A teacher already in the teachers list."),
+        ("Class", True, "A class already set up, written 11-A."),
+        ("Subject", True, "One of that class's group subjects. Short forms like Maths, Phy or Accts are fine.")],
+        "rows": [["T101", "11-A", "Physics"], ["T102", "11-A", "Chemistry"]]},
+    "parents": {"title": "Parents", "columns": [
+        ("Parent Name", True, "One row per child. A parent with two children gets one sign-in."),
+        ("Admission No", True, "The child's admission number, as in the students list."),
+        ("Relation", False, "Mother, Father or Guardian."),
+        ("Mobile", False, "10 digits. It becomes their username. Without one, the username is p and the "
+                          "admission number.")],
+        "rows": [["Mrs. A. Example", "16001", "Mother", "9000000001"],
+                 ["Mrs. A. Example", "16002", "Mother", "9000000001"]]},
+}
+
+
+@router.get("/setup/templates/{kind}")
+def template(kind: str, user: User = Depends(current_user)):
+    """A ready-to-fill Excel file: the columns on the first sheet, what goes in each on the second."""
+    _admin(user)
+    t = TEMPLATES.get(kind.removesuffix(".xlsx"))
+    if t is None:
+        raise HTTPException(404, "Pick students, teachers, subject-teachers or parents")
+    import openpyxl
+    from fastapi.responses import Response
+    from openpyxl.styles import Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = t["title"]
+    ws.append([c[0] for c in t["columns"]])
+    for cell, col in zip(ws[1], t["columns"]):
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="F6C46A" if col[1] else "EEEEEE")
+    for r in t["rows"]:
+        ws.append(r)
+    for i, col in enumerate(t["columns"], start=1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = max(14, len(col[0]) + 4)
+        # Keep admission numbers, codes and mobiles as text, so Excel doesn't drop leading zeros.
+        for row in ws.iter_rows(min_row=2, max_row=500, min_col=i, max_col=i):
+            row[0].number_format = "@"
+    ws.freeze_panes = "A2"
+    how = wb.create_sheet("How to fill")
+    how.append(["Column", "Needed?", "What goes in it"])
+    for c in how[1]:
+        c.font = Font(bold=True)
+    for name, req, note in t["columns"]:
+        how.append([name, "Yes" if req else "Optional", note])
+    how.append([])
+    how.append(["", "", "Replace the two example rows. Keep the first row as it is. Upload on Set up > Import lists: "
+                        "the app checks every row and saves nothing until you press Save."])
+    how.column_dimensions["A"].width, how.column_dimensions["B"].width, how.column_dimensions["C"].width = 16, 10, 90
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{kind.removesuffix(".xlsx")}-template.xlsx"'})

@@ -21,7 +21,7 @@ from .config import get_settings
 from .db import get_db
 from .models import GuardianLink, User
 from .scopes import meta, school_profile, scope_for
-from .security import check_password, current_user, hash_password
+from .security import check_password, current_user, hash_password, make_token, password_changed
 
 router = APIRouter(prefix="/api")
 IST = ZoneInfo("Asia/Kolkata")
@@ -188,7 +188,8 @@ def _temp_password() -> str:
 
 def _user_out(u: User, roster: dict | None = None) -> dict:
     out = {"id": u.id, "username": u.username, "name": u.display_name, "role": u.role, "title": u.title,
-           "staff_code": u.staff_code, "active": u.active}
+           "staff_code": u.staff_code, "active": u.active, "phone": u.phone,
+           "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
     if u.role == "parent":
         out["children"] = [{"admission_no": c.admission_no, "relation": c.relation,
                             "name": (roster or {}).get(c.admission_no, {}).get("name"),
@@ -217,6 +218,7 @@ class UserIn(BaseModel):
     title: str | None = None
     staff_code: str | None = None      # teacher already in the school's staff list
     children: list[str] = []           # parent: admission numbers
+    phone: str | None = None           # parent: mobile, which becomes their username
 
 
 def _clean_username(raw: str) -> str:
@@ -226,15 +228,51 @@ def _clean_username(raw: str) -> str:
     return u
 
 
-def _suggest(name: str, db: Session) -> str:
-    parts = [p for p in re.split(r"[\s.]+", name.lower()) if p and p not in {"mr", "mrs", "ms", "dr"}]
-    base = re.sub(r"[^a-z0-9]", "", parts[-1] if parts else "user") or "user"
-    base = (base + "user")[:max(3, len(base))]
+def mobile(raw: object) -> str | None:
+    """An Indian mobile number as 10 digits: '+91 98400 12345', '098400-12345' -> '9840012345'."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    elif len(d) == 11 and d.startswith("0"):
+        d = d[1:]
+    return d if re.fullmatch(r"[6-9]\d{9}", d) else None
+
+
+def login_name(raw: str) -> str:
+    """What someone types as their username. Parents sign in with their mobile, written any way."""
+    s = raw.strip().lower()
+    return mobile(s) or s if re.fullmatch(r"[+\d\s()-]{10,18}", s) else s
+
+
+def _free(base: str, db: Session) -> str:
+    base = re.sub(r"[^a-z0-9._-]", "", base.lower())[:28] or "user"
+    base = base if len(base) >= 3 else (base + "000")[:3]
     cand, n = base, 1
     while db.scalar(select(User).where(User.username == cand)):
         n += 1
-        cand = f"{base}{n}"
+        cand = f"{base}-{n}"
     return cand
+
+
+def teacher_username(staff_code: str, db: Session) -> str:
+    """Teachers sign in with their staff code, which the school already uses: T017 -> t017."""
+    return _free(staff_code, db)
+
+
+def parent_username(phone: str | None, admission_no: str | None, db: Session) -> str:
+    """Parents sign in with their mobile number; with none on file, p + their child's admission number."""
+    if phone and not db.scalar(select(User).where(User.username == phone)):
+        return phone
+    return _free(f"p{admission_no}" if admission_no else "parent", db)
+
+
+def _suggest(name: str, db: Session) -> str:
+    """Principal or correspondent with no username given: the longest part of their name."""
+    parts = [p for p in re.split(r"[\s.]+", name.lower()) if p and p not in {"mr", "mrs", "ms", "dr", "selvi", "thiru",
+                                                                           "tmt"}]
+    parts = [re.sub(r"[^a-z0-9]", "", p) for p in parts]
+    best = max(parts, key=len, default="") if parts else ""
+    return _free(best if len(best) >= 3 else "staff", db)
 
 
 @router.post("/manage/users")
@@ -245,9 +283,19 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
         raise HTTPException(422, "Name is required")
     if body.role not in ("admin", "teacher", "parent"):
         raise HTTPException(422, "Role must be admin, teacher or parent")
-    username = _clean_username(body.username) if body.username else _suggest(name, db)
-    if db.scalar(select(User).where(User.username == username)):
-        raise HTTPException(409, f"The username {username} is taken")
+    phone = None
+    if body.role == "parent" and (body.phone or "").strip():
+        phone = mobile(body.phone)
+        if not phone:
+            raise HTTPException(422, f"{body.phone} doesn't look like a 10-digit mobile number")
+    if body.username:
+        username = _clean_username(body.username)
+        if db.scalar(select(User).where(User.username == username)):
+            raise HTTPException(409, f"The username {username} is taken")
+    elif phone and db.scalar(select(User).where(User.username == phone)):
+        raise HTTPException(409, f"{phone} already signs in as a parent. Link the child to that sign-in instead")
+    else:
+        username = None
     staff_code, title = None, body.title
     if body.role == "teacher":
         if body.staff_code:
@@ -261,6 +309,7 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
             staff_code = dune.post("/manage/teachers", _body(user, name=name))["staff_code"]
             meta(force=True)
         title = title or "Teacher"
+        username = username or teacher_username(staff_code, db)
     kids = []
     if body.role == "parent":
         roster = _roster(user)
@@ -269,10 +318,12 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
             raise HTTPException(404, f"No student with admission number {', '.join(missing)}")
         kids = list(dict.fromkeys(body.children))
         title = title or "Parent"
+        username = username or parent_username(phone, kids[0] if kids else None, db)
+    username = username or _suggest(name, db)
     pw = _temp_password()
     u = User(tenant_id=user.tenant_id, username=username, password_hash=hash_password(pw), role=body.role,
              display_name=name, title=title or ("Principal" if body.role == "admin" else None), staff_code=staff_code,
-             must_change=True)
+             must_change=True, phone=phone)
     u.children = [GuardianLink(admission_no=k) for k in kids]
     db.add(u)
     db.commit()
@@ -318,6 +369,7 @@ def reset_password(user_id: int, user: User = Depends(current_user), db: Session
     pw = _temp_password()
     u.password_hash = hash_password(pw)
     u.must_change = True
+    password_changed(u)
     db.commit()
     return {"username": u.username, "temporary_password": pw}
 
@@ -372,5 +424,7 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
         raise HTTPException(422, "Pick a password different from the one you have now")
     user.password_hash = hash_password(body.new)
     user.must_change = False
+    password_changed(user)
     db.commit()
-    return {"ok": True}
+    # Other phones and computers signed in as this person are signed out; this one gets a fresh sign-in.
+    return {"ok": True, "token": make_token(user)}

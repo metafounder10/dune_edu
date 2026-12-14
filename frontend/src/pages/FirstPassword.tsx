@@ -1,10 +1,12 @@
 import { FormEvent, useState } from "react";
-import { api } from "../api";
+import { api, tokenStore } from "../api";
 import { useAuth } from "../auth";
 
-/** Shown straight after someone signs in with a temporary password from a sign-in slip. */
-export default function FirstPassword() {
+/** Shown straight after someone signs in with a temporary password from a sign-in slip, and when someone
+ * signed in asks to change their password (then the current one is asked for too). */
+export default function FirstPassword({ change, onDone }: { change?: boolean; onDone?: () => void }) {
   const { me, setMe, logout } = useAuth();
+  const [cur, setCur] = useState("");
   const [p1, setP1] = useState("");
   const [p2, setP2] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -16,8 +18,10 @@ export default function FirstPassword() {
     setBusy(true);
     setErr(null);
     try {
-      await api("/me/password", { method: "PUT", body: { new: p1 } });
+      const r = await api<{ token?: string }>("/me/password", { method: "PUT", body: change ? { current: cur, new: p1 } : { new: p1 } });
+      if (r.token) tokenStore.set(r.token);
       setMe({ ...me, must_change: false });
+      onDone?.();
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -32,8 +36,9 @@ export default function FirstPassword() {
           <span><b>Dune Edu</b><small>{me.school}</small></span>
         </div>
         <div>
-          <h1>Welcome, {me.name}.</h1>
-          <p>You signed in with the temporary password from your slip. Pick your own password to carry on. Only you will know it.</p>
+          <h1>{change ? "Change your password" : `Welcome, ${me.name}.`}</h1>
+          <p>{change ? "Other phones and computers signed in as you will be signed out."
+            : "You signed in with the temporary password from your slip. Pick your own password to carry on. Only you will know it."}</p>
         </div>
         <span />
       </div>
@@ -41,11 +46,13 @@ export default function FirstPassword() {
         <form onSubmit={submit}>
           <h2>Choose your password</h2>
           <span className="muted small">Username <code>{me.username}</code>. Use at least 8 characters.</span>
+          {change && <label>Current password<input type="password" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" style={{ width: "100%", marginTop: 4 }} /></label>}
           <label>New password<input type="password" value={p1} onChange={(e) => setP1(e.target.value)} autoComplete="new-password" style={{ width: "100%", marginTop: 4 }} /></label>
           <label>Type it again<input type="password" value={p2} onChange={(e) => setP2(e.target.value)} autoComplete="new-password" style={{ width: "100%", marginTop: 4 }} /></label>
           {err && <div className="error">{err}</div>}
-          <button className="btn primary" disabled={busy || p1.length < 8 || !p2}>{busy ? "Saving…" : "Save and continue"}</button>
-          <button type="button" className="btn link" onClick={logout}>Sign out</button>
+          <button className="btn primary" disabled={busy || p1.length < 8 || !p2 || (change && !cur)}>{busy ? "Saving…" : "Save and continue"}</button>
+          {change ? <button type="button" className="btn link" onClick={onDone}>Cancel</button>
+            : <button type="button" className="btn link" onClick={logout}>Sign out</button>}
         </form>
       </div>
     </div>

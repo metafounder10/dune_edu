@@ -65,6 +65,7 @@ export default function ReportCardPage() {
           <div><small>Class teacher</small><b>{data.class_teacher ?? "–"}</b></div>
         </div>
         {data.subjects.length === 0 ? <div className="empty">No marks have been entered for this exam yet.</div> : (
+          <div className="rc-scroll">
           <table className="rc-table">
             <thead><tr><th>Subject</th><th>Teacher</th><th className="num">Marks</th><th className="num">Out of</th><th className="num">%</th><th>Grade</th></tr></thead>
             <tbody>
@@ -87,6 +88,7 @@ export default function ReportCardPage() {
               </tr>
             </tbody>
           </table>
+          </div>
         )}
         <div className="rc-summary">
           <div><small>Rank in class</small><b>{data.rank_in_section ?? "–"}</b><span className="muted"> of {data.section_size}</span></div>

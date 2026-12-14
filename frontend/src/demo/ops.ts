@@ -407,6 +407,13 @@ function setAssignment(c: Ctx, body: Dict) {
   return { ok: true };
 }
 
+/** Indian mobile: 10 digits starting 6-9, after dropping +91 / 91 / a leading 0 and any spaces or dashes. */
+export const mobile = (raw: string): string | null => {
+  let d = String(raw ?? "").replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? d : null;
+};
 const usersList = (c: Ctx): Dict[] => (Object.values(c.users).find((x: any) => x.routes["/manage/users"]) as Dict).routes["/manage/users"];
 const tempPassword = () => `${["mango", "river", "lotus", "tiger", "cloud", "pearl", "maple", "coral"][Math.floor(Math.random() * 8)]}-${1000 + Math.floor(Math.random() * 9000)}`;
 const childRow = (c: Ctx, adm: string) => ({ admission_no: adm, relation: "parent", name: detail(c, adm)?.student.name ?? null, section_id: detail(c, adm)?.student.section_id ?? null });
@@ -417,15 +424,23 @@ function addUser(c: Ctx, body: Dict) {
   const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
   if (!name) throw new ApiError(422, "Name is required");
   if (!["admin", "teacher", "parent"].includes(body.role)) throw new ApiError(422, "Role must be admin, teacher or parent");
+  const taken = (n: string) => list.some((u) => u.username === n) || !!c.users[n];
+  const free = (base: string) => { let n = base, i = 1; while (taken(n)) n = `${base}-${++i}`; return n; };
+  let phone: string | null = null;
+  if (body.phone) {
+    phone = mobile(String(body.phone));
+    if (!phone) throw new ApiError(422, "The mobile number should have 10 digits and start with 6, 7, 8 or 9");
+    if (list.some((u) => u.phone === phone || u.username === phone)) throw new ApiError(409, `The mobile ${phone} already signs in. Link the child to that sign-in instead.`);
+  }
   let username = String(body.username ?? "").trim().toLowerCase();
   if (username && !/^[a-z0-9._-]{3,32}$/.test(username)) throw new ApiError(422, "Username needs 3 to 32 letters, digits, dots, dashes or underscores");
+  if (!username && body.role === "teacher" && body.staff_code) username = free(String(body.staff_code).toLowerCase());
+  if (!username && body.role === "parent") username = free(phone ?? `p${String((body.children ?? [])[0] ?? "arent").toLowerCase()}`);
   if (!username) {
-    const parts = name.toLowerCase().split(/[\s.]+/).filter((p) => p && !["mr", "mrs", "ms", "dr"].includes(p));
-    const base = (parts[parts.length - 1] ?? "user").replace(/[^a-z0-9]/g, "") || "user";
-    username = base; let n = 1;
-    while (list.some((u) => u.username === username) || c.users[username]) username = `${base}${++n}`;
+    const parts = name.toLowerCase().split(/[\s.]+/).map((p) => p.replace(/[^a-z0-9]/g, "")).filter((p) => p.length >= 3 && !["mrs"].includes(p));
+    username = free(parts.sort((a, b) => b.length - a.length)[0] ?? "staff");
   }
-  if (list.some((u) => u.username === username) || c.users[username]) throw new ApiError(409, `The username ${username} is taken`);
+  if (taken(username)) throw new ApiError(409, `The username ${username} is taken`);
   let staff_code: string | null = null;
   if (body.role === "teacher") {
     if (body.staff_code) {
@@ -435,6 +450,7 @@ function addUser(c: Ctx, body: Dict) {
     } else {
       const n = Math.max(...staff(c).map((t) => Number(String(t.staff_code).replace(/\D/g, "")) || 0)) + 1;
       staff_code = `T${String(n).padStart(3, "0")}`;
+      if (!body.username) username = free(staff_code.toLowerCase());
       for (const m of allMetas(c)) if (m.teachers) m.teachers.push({ staff_code, name, email: null, active: true });
       school(c).teachers.push({ staff_code, teacher: name, username, classes: [], subjects: [] });
     }
@@ -445,7 +461,7 @@ function addUser(c: Ctx, body: Dict) {
   const missing = kids.filter((k) => !detail(c, k));
   if (missing.length) throw new ApiError(404, `No student with admission number ${missing.join(", ")}`);
   const user = { id: Math.max(...list.map((u) => u.id)) + 1, username, name, role: body.role,
-    title: body.title || (body.role === "teacher" ? "Teacher" : body.role === "parent" ? "Parent" : "Principal"), staff_code, active: true,
+    title: body.title || (body.role === "teacher" ? "Teacher" : body.role === "parent" ? "Parent" : "Principal"), staff_code, phone, active: true, last_login_at: null,
     ...(body.role === "parent" ? { children: kids.map((k) => childRow(c, k)) } : {}) };
   list.push(user);
   if (body.role === "parent") school(c).parents.push({ name, username, wards: user.children!.map((k: Dict) => ({ ...k })) });
@@ -597,6 +613,13 @@ function parseCsv(text: string): string[][] {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((x) => x.trim()));
 }
+const ROMAN: Record<string, string> = { XII: "12", XI: "11", X: "10" };
+/** '12A', 'XII-A', 'xi a', '11 / b' -> '12-A' style; anything else comes back cleaned so the error can quote it. */
+const sectionOf = (raw: string) => {
+  const t = String(raw ?? "").toUpperCase().trim();
+  const m = t.match(/^(?:STD\s*)?(XII|XI|X|\d{1,2})\s*[-/ ._]*\s*(?:SEC\s*)?([A-Z])\s*$/);
+  return m ? `${ROMAN[m[1]] ?? Number(m[1])}-${m[2]}` : t.replace(/\s+/g, "");
+};
 const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const ALIASES: Record<string, string[]> = {
   admission_no: ["admissionno", "admissionnumber", "admno", "admnno", "adm", "admission", "studentadmissionno"],
@@ -648,19 +671,21 @@ async function importList(c: Ctx, kind: string, body: any) {
   const secs = school(c).sections;
   let parentsOut: Dict | null = null;
   if (kind === "students") {
-    const seen = new Set<string>();
+    const seen = new Map<string, string>();
     for (const { row, v } of recs) {
       const errs: string[] = [];
       if (!v.admission_no) errs.push("Admission number is blank");
       if (!v.name) errs.push("Student name is blank");
-      const sec = String(v.section ?? "").toUpperCase().replace(/\s+/g, "").replace(/^(XI|11)[-/]?/, "11-").replace(/^(XII|12)[-/]?/, "12-");
+      const sec = sectionOf(v.section);
       const grade = Number(sec.split("-")[0]);
       if (!v.section) errs.push("Class is blank");
       else if (![11, 12].includes(grade)) errs.push(`Class ${v.section} is outside Class 11 and 12`);
       else if (!secs.some((s: Dict) => s.section_id === sec)) errs.push(`Class ${sec} is not set up yet. Add it on the Classes tab first.`);
-      if (v.admission_no && seen.has(v.admission_no)) errs.push("Same admission number twice in this file");
+      const prev = v.admission_no ? seen.get(v.admission_no) : undefined;
+      if (prev !== undefined && prev === `${v.name}|${sec}`) { issue(row, "skipped", "info", "Same row twice in this file"); continue; }
+      if (prev !== undefined) errs.push("Same admission number twice in this file with different details");
       if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
-      seen.add(v.admission_no);
+      seen.set(v.admission_no, `${v.name}|${sec}`);
       const old = detail(c, v.admission_no)?.student;
       if (old && old.name !== v.name) issue(row, "warned", "warning", `Name changed from '${old.name}' to '${v.name}'`);
       if (old && old.section_id !== sec) issue(row, "warned", "warning", `Moves from ${old.section_id} to ${sec}`);
@@ -670,11 +695,18 @@ async function importList(c: Ctx, kind: string, body: any) {
       apply.push(() => saveStudent(c, { admission_no: v.admission_no, name: v.name, section_id: sec, roll_no: roll ?? (old?.section_id === sec ? old.roll_no : null), status: "active" }, old ? v.admission_no : null));
     }
   } else if (kind === "teachers") {
+    const seenT = new Map<string, string>();
     for (const { row, v } of recs) {
       const errs: string[] = [];
+      v.staff_code = String(v.staff_code ?? "").toUpperCase();
       if (!v.staff_code) errs.push("Staff code is blank");
       if (!v.teacher_name) errs.push("Teacher name is blank");
+      const was = v.staff_code ? seenT.get(v.staff_code) : undefined;
+      if (was !== undefined && was === v.teacher_name) { issue(row, "skipped", "info", "Same row twice in this file"); continue; }
+      if (was !== undefined) errs.push("Same staff code twice in this file with different names");
       if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
+      seenT.set(v.staff_code, v.teacher_name);
+      if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) { issue(row, "warned", "warning", `Email '${v.email}' doesn't look right and will be left blank`); v.email = ""; }
       const old = staff(c).find((t) => t.staff_code === v.staff_code);
       if (old && old.name !== v.teacher_name) issue(row, "warned", "warning", `Name changed from '${old.name}' to '${v.teacher_name}'`);
       apply.push(() => {
@@ -685,7 +717,7 @@ async function importList(c: Ctx, kind: string, body: any) {
     }
   } else if (kind === "subject-teachers") {
     for (const { row, v } of recs) {
-      const sec = String(v.section ?? "").toUpperCase().replace(/\s+/g, "");
+      const sec = sectionOf(v.section);
       const s = secs.find((x: Dict) => x.section_id === sec);
       const st = s ? streams(c).find((x) => x.stream === s.stream) : null;
       const sb = st?.subjects.find((x: Dict) => norm(x.name) === norm(v.subject) || norm(x.subject_code) === norm(v.subject));
@@ -701,6 +733,7 @@ async function importList(c: Ctx, kind: string, body: any) {
   } else {
     const users = usersList(c);
     const linked = new Set(users.filter((u) => u.role === "parent").flatMap((u) => (u.children ?? []).map((k: Dict) => `${u.name.toLowerCase()}|${k.admission_no}`)));
+    const byPhone = new Map(users.filter((u) => u.role === "parent" && u.phone).map((u) => [u.phone, u]));
     const groups = new Map<string, Dict>();
     for (const { row, v } of recs) {
       const name = String(v.parent_name ?? "").replace(/\s+/g, " ").trim();
@@ -711,17 +744,32 @@ async function importList(c: Ctx, kind: string, body: any) {
       else if (!st) errs.push(`No student with admission number ${v.admission_no}`);
       else if (st.status === "left") errs.push(`${st.name} has left the school`);
       if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
-      if (linked.has(`${name.toLowerCase()}|${v.admission_no}`)) { issue(row, "skipped", "info", `${name} already signs in for ${st.name}`); continue; }
-      const key = `${name.toLowerCase()}|${norm(v.phone ?? "")}`;
-      const g = groups.get(key) ?? { name, children: [] as Dict[] };
-      groups.set(key, g);
+      const ph = v.phone ? mobile(v.phone) : null;
+      const existing = ph ? byPhone.get(ph) : null;
+      if (existing && (existing.children ?? []).some((k: Dict) => k.admission_no === v.admission_no)) { issue(row, "skipped", "info", `${existing.name} already signs in for ${st.name}`); continue; }
+      if (!ph && linked.has(`${name.toLowerCase()}|${v.admission_no}`)) { issue(row, "skipped", "info", `${name} already signs in for ${st.name}`); continue; }
+      const key = ph ? `m|${ph}` : `n|${name.toLowerCase()}`;
+      const g = groups.get(key) ?? { name, phone: ph, existing, children: [] as Dict[], username: existing?.username ?? (ph ?? `p${v.admission_no.toLowerCase()}`) };
       if (g.children.some((k: Dict) => k.admission_no === v.admission_no)) { issue(row, "skipped", "info", "Same child listed twice"); continue; }
+      groups.set(key, g);
+      if (v.phone && !ph) issue(row, "warned", "warning", `Mobile '${v.phone}' doesn't look right; their username will be p${v.admission_no.toLowerCase()} instead`);
+      if (ph && g.name.toLowerCase() !== name.toLowerCase()) issue(row, "warned", "warning", `Same mobile as ${g.name}; ${name} will share that one sign-in`);
       g.children.push({ admission_no: v.admission_no, name: st.name, section_id: st.section_id });
     }
-    parentsOut = { parents: groups.size, preview: [...groups.values()].slice(0, 8) };
+    const fresh = [...groups.values()].filter((g) => !g.existing);
+    parentsOut = { parents: fresh.length, children_added: [...groups.values()].filter((g) => g.existing).reduce((n, g) => n + g.children.length, 0),
+      preview: [...groups.values()].slice(0, 8).map((g) => ({ name: g.name, username: g.username, children: g.children })) };
     apply.push(() => {
-      parentsOut!.slips = [...groups.values()].map((g) => {
-        const r = addUser(c, { role: "parent", name: g.name, children: g.children.map((k: Dict) => k.admission_no) });
+      for (const g of groups.values()) if (g.existing) {
+        for (const k of g.children) {
+          g.existing.children = [...(g.existing.children ?? []), childRow(c, k.admission_no)];
+          const live = c.users[g.existing.username];
+          if (live && !live.visible.includes(k.admission_no)) live.visible.push(k.admission_no);
+        }
+        syncParent(c, g.existing);
+      }
+      parentsOut!.slips = fresh.map((g) => {
+        const r = addUser(c, { role: "parent", name: g.name, phone: g.phone, children: g.children.map((k: Dict) => k.admission_no) });
         setupData(c).never_signed_in.push(r.user.username);
         return { name: g.name, role: "parent", username: r.user.username, password: r.temporary_password,
           detail: g.children.map((k: Dict) => `${k.name} (${k.section_id})`).join(", "), section_id: g.children[0]?.section_id ?? null };
@@ -733,10 +781,10 @@ async function importList(c: Ctx, kind: string, body: any) {
   const warned = rows.filter((r) => r.status === "warned").length;
   const skipped = rows.filter((r) => r.status === "skipped").length;
   const okRows = recs.length - rejected - warned - skipped;
-  const usable = kind === "parents" ? parentsOut!.parents : okRows + warned;
+  const usable = kind === "parents" ? parentsOut!.parents + parentsOut!.children_added : okRows + warned;
   const status = !usable ? "rejected" : rejected ? "partial" : "accepted";
   const out: Dict = { batch_id: null, dataset: kind, filename: file.name, rows_total: recs.length, rows_ok: okRows, rows_warned: warned,
-    rows_rejected: rejected, rows_skipped: skipped, file_issues: [], rows, ...(kind === "parents" ? { parents: parentsOut!.parents } : {}) };
+    rows_rejected: rejected, rows_skipped: skipped, file_issues: [], rows, ...(kind === "parents" ? { parents: parentsOut!.parents, children_added: parentsOut!.children_added } : {}) };
   if (check) return { ...out, status: `checked_${status}`, ...(kind === "parents" ? { preview: parentsOut!.preview } : {}) };
   if (usable) apply.forEach((f) => f());
   return { ...out, status, records_written: kind === "parents" ? parentsOut!.slips?.length ?? 0 : usable, ...(kind === "parents" ? { slips: parentsOut!.slips ?? [] } : {}) };

@@ -208,6 +208,7 @@ function ExamsTab() {
 interface UserRow {
   id: number; username: string; name: string; role: "admin" | "teacher" | "parent"; title: string | null;
   staff_code: string | null; active: boolean; children?: { admission_no: string; name: string | null; section_id: string | null }[];
+  phone?: string | null; last_login_at?: string | null;
 }
 
 function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
@@ -215,13 +216,18 @@ function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
   const nav = useNavigate();
   const users = useData<UserRow[]>("/manage/users");
   const [filter, setFilter] = useState<"all" | "admin" | "teacher" | "parent">("all");
+  const [q, setQ] = useState("");
+  const [editing, setEditing] = useState<UserRow | null>(null);
   const [adding, setAdding] = useState(false);
   const [linking, setLinking] = useState<UserRow | null>(null);
   const [secret, setSecret] = useState<{ who: string; username: string; password: string } | null>(null);
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
   if (users.error) return <ErrorBox msg={users.error} />;
   if (!users.data) return <Loading />;
-  const rows = users.data.filter((u) => filter === "all" || u.role === filter);
+  const needle = q.trim().toLowerCase();
+  const rows = users.data.filter((u) => (filter === "all" || u.role === filter) && (!needle ||
+    [u.name, u.username, u.staff_code ?? "", ...(u.children ?? []).flatMap((c) => [c.name ?? "", c.admission_no])]
+      .some((x) => x.toLowerCase().includes(needle))));
   const done = (text: string) => { setMsg({ tone: "good", text }); users.reload(); reloadSchool(); };
   const fail = (e: any) => setMsg({ tone: "bad", text: e.message });
   const toggle = (u: UserRow) => api(`/manage/users/${u.id}`, { method: "PATCH", body: { active: !u.active } })
@@ -234,7 +240,8 @@ function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
   return (
     <>
       <Card title="Sign-ins" sub="Everyone who can open Dune Edu. Teachers see their own classes; parents see only the students linked to them."
-        right={<div style={{ display: "flex", gap: 8 }}>
+        right={<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name, username or student" aria-label="Find a sign-in" />
           <select value={filter} onChange={(e) => setFilter(e.target.value as any)}>
             <option value="all">Everyone ({users.data.length})</option>
             <option value="admin">Principal and correspondent</option>
@@ -247,6 +254,7 @@ function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
         <div className="table-wrap">
           <table>
             <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Sees</th><th>Status</th><th /></tr></thead>
+            {rows.length === 0 && <tbody><tr><td colSpan={6} className="muted">No sign-ins match.</td></tr></tbody>}
             <tbody>
               {rows.map((u) => (
                 <tr key={u.id} className={u.active ? "" : "row-off"}>
@@ -263,8 +271,10 @@ function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
                           </span>))}
                         <button className="btn link small" onClick={() => setLinking(u)}>+ Link a student</button>
                       </span>}</td>
-                  <td>{u.active ? <span className="chip good">Active</span> : <span className="chip gray">Switched off</span>}</td>
+                  <td>{u.active ? <span className="chip good">Active</span> : <span className="chip gray">Switched off</span>}
+                    {u.active && <div className="muted small">{u.last_login_at ? `Last in ${new Date(u.last_login_at + "Z").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "Not signed in yet"}</div>}</td>
                   <td className="num" style={{ whiteSpace: "nowrap" }}>
+                    <button className="btn link" onClick={() => setEditing(u)}>Edit</button>
                     <button className="btn link" onClick={() => reset(u)}>Reset password</button>
                     {u.id !== me?.id && <button className="btn link" onClick={() => toggle(u)}>{u.active ? "Switch off" : "Switch on"}</button>}
                   </td>
@@ -279,6 +289,7 @@ function SignInsTab({ reloadSchool }: { reloadSchool: () => void }) {
         setSecret({ who: r.user.name, username: r.user.username, password: r.temporary_password });
         setMsg(null); users.reload(); reloadSchool(); metaBus.reload();
       }} />}
+      {editing && <EditUserModal user={editing} onClose={() => setEditing(null)} onDone={(t) => { setEditing(null); done(t); }} />}
       {linking && <LinkModal user={linking} onClose={() => setLinking(null)} onDone={(t) => { setLinking(null); done(t); }} />}
       {secret && (
         <div className="modal-bg" onClick={() => setSecret(null)}>
@@ -319,6 +330,7 @@ function AddUserModal({ onClose, onDone }: { onClose: () => void; onDone: (r: an
   const [role, setRole] = useState<"teacher" | "parent" | "admin">("parent");
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
   const [title, setTitle] = useState("");
   const [staff, setStaff] = useState("");
   const [kids, setKids] = useState<any[]>([]);
@@ -332,6 +344,7 @@ function AddUserModal({ onClose, onDone }: { onClose: () => void; onDone: (r: an
     try {
       const r = await api("/manage/users", { method: "POST", body: {
         role, name: name.trim(), username: username.trim() || null, title: title.trim() || null,
+        phone: role === "parent" ? phone.trim() || null : null,
         staff_code: role === "teacher" && staff ? staff : null, children: role === "parent" ? kids.map((k) => k.admission_no) : [] } });
       onDone(r);
     } catch (e: any) {
@@ -357,8 +370,10 @@ function AddUserModal({ onClose, onDone }: { onClose: () => void; onDone: (r: an
         )}
         <label className="small">Full name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={role === "parent" ? "e.g. Mrs. K. Lakshmi" : "e.g. Ms. R. Priya"} style={{ width: "100%", marginTop: 4 }} disabled={role === "teacher" && !!staff} /></label>
-        <label className="small">Username <span className="muted">(leave blank to make one from the name)</span>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="lowercase, no spaces" style={{ width: "100%", marginTop: 4 }} /></label>
+        {role === "parent" && <label className="small">Mobile <span className="muted">(becomes their username)</span>
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="10-digit mobile number" style={{ width: "100%", marginTop: 4 }} /></label>}
+        {role !== "parent" && <label className="small">Username <span className="muted">({role === "teacher" ? "leave blank to use their staff code" : "leave blank to use their title, e.g. principal"})</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="lowercase, no spaces" autoCapitalize="none" style={{ width: "100%", marginTop: 4 }} /></label>}
         {role === "admin" && <label className="small">Title<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Principal, Correspondent, Vice Principal" style={{ width: "100%", marginTop: 4 }} /></label>}
         {role === "teacher" && !staff && <span className="muted small">A new teacher is added to the staff list. Give them classes on the Classes tab.</span>}
         {role === "parent" && (
@@ -374,6 +389,27 @@ function AddUserModal({ onClose, onDone }: { onClose: () => void; onDone: (r: an
         {err && <div className="error">{err}</div>}
         <div className="actions"><button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" disabled={busy || !name.trim() || (role === "parent" && kids.length === 0)} onClick={save}>{busy ? "Adding…" : "Add and show password"}</button></div>
+      </div>
+    </div>
+  );
+}
+
+function EditUserModal({ user, onClose, onDone }: { user: UserRow; onClose: () => void; onDone: (text: string) => void }) {
+  const [name, setName] = useState(user.name);
+  const [title, setTitle] = useState(user.title ?? "");
+  const [err, setErr] = useState<string | null>(null);
+  const save = () => api(`/manage/users/${user.id}`, { method: "PATCH", body: { name, title: user.role === "parent" ? undefined : title } })
+    .then(() => onDone(`Saved ${name.trim()}.`)).catch((e) => setErr(e.message));
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Edit {user.name}</h2>
+        <span className="muted">Username <code>{user.username}</code> stays the same.</span>
+        <label className="small">Full name<input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%", marginTop: 4 }} /></label>
+        {user.role !== "parent" && <label className="small">Title<input value={title} onChange={(e) => setTitle(e.target.value)} style={{ width: "100%", marginTop: 4 }} /></label>}
+        {err && <div className="error">{err}</div>}
+        <div className="actions"><button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={!name.trim()} onClick={save}>Save</button></div>
       </div>
     </div>
   );

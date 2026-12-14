@@ -22,6 +22,11 @@ class User(Base):
     # True after the school gives out a temporary password: the person picks their own at first sign-in.
     must_change: Mapped[bool] = mapped_column(default=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # When the password last changed or was reset. Sign-ins made before this stop working.
+    pw_changed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Changes whenever the password is set or reset; tokens carry it, so older sign-ins stop working.
+    session_key: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(16))   # parents: 10-digit mobile, also their username
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     children: Mapped[list["GuardianLink"]] = relationship(back_populates="user", cascade="all, delete-orphan")

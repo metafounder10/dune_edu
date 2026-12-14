@@ -42,7 +42,8 @@ def _add_missing_columns() -> None:
 
     eng = engine()
     have = {c["name"] for c in inspect(eng).get_columns("users")}
-    adds = {"must_change": "BOOLEAN NOT NULL DEFAULT FALSE", "last_login_at": "TIMESTAMP"}
+    adds = {"must_change": "BOOLEAN NOT NULL DEFAULT FALSE", "last_login_at": "TIMESTAMP",
+            "pw_changed_at": "TIMESTAMP", "phone": "VARCHAR(16)", "session_key": "VARCHAR(16)"}
     with eng.begin() as conn:
         for col, ddl in adds.items():
             if col not in have:

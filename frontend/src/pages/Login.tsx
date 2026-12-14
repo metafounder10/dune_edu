@@ -1,5 +1,6 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { api, DEMO as DEMO_BUILD } from "../api";
 import { useAuth } from "../auth";
 
 const DEMO = [
@@ -15,6 +16,10 @@ export default function Login() {
   const [p, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  const [pub, setPub] = useState<{ school: string; demo: boolean } | null>(null);
+  useEffect(() => { api<{ school: string; demo: boolean }>("/public").then(setPub).catch(() => setPub(null)); }, []);
+  const showDemo = DEMO_BUILD || !!pub?.demo;
 
   const go = async (username: string, password: string) => {
     setBusy(true);
@@ -35,7 +40,7 @@ export default function Login() {
       <div className="login-art">
         <div className="brand" style={{ padding: 0 }}>
           <span className="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#f6c46a" strokeWidth="3" fill="none" strokeLinecap="round" /></svg></span>
-          <span><b>Dune Edu</b><small>by metadatum</small></span>
+          <span><b>Dune Edu</b><small>{pub?.school ?? "by metadatum"}</small></span>
         </div>
         <div>
           <h1>Every mark, every class, one clear picture.</h1>
@@ -49,18 +54,26 @@ export default function Login() {
       <div className="login-form">
         <form onSubmit={submit}>
           <h2>Sign in</h2>
-          <label>Username<input value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" style={{ width: "100%", marginTop: 4 }} /></label>
+          <label>Username<input value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{ width: "100%", marginTop: 4 }} /></label>
+          <span className="muted small" style={{ marginTop: -6 }}>Parents: your mobile number. Teachers: your staff code.</span>
           <label>Password<input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" style={{ width: "100%", marginTop: 4 }} /></label>
           {err && <div className="error">{err}</div>}
           <button className="btn primary" disabled={busy || !u || !p}>{busy ? "Signing in…" : "Sign in"}</button>
-          <div className="demo-users">
+          <button type="button" className="btn link" onClick={() => setForgot(!forgot)}>Forgot your password?</button>
+          {forgot && (
+            <div className="notice small">
+              Ask the school office. The principal can give you a new temporary password from <b>School › Sign-ins</b>,
+              and you choose your own when you next sign in. For your safety, passwords are never sent by SMS or email.
+            </div>
+          )}
+          {showDemo && <div className="demo-users">
             <span className="muted small">Demo accounts (made-up school, password demo123)</span>
             <div className="row">
               {DEMO.map((d) => (
                 <button type="button" key={d.u} onClick={() => go(d.u, "demo123")}>{d.label}</button>
               ))}
             </div>
-          </div>
+          </div>}
         </form>
       </div>
     </div>

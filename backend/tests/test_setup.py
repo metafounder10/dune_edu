@@ -36,11 +36,12 @@ def test_import_students_check_then_save(client):
     hdr = login(client, "principal")
     f = b"admission_no,name,section\n19101,Test One,11-A\n19102,Test Two,11-Z\n"
     chk = client.post("/api/setup/import/students", headers=hdr, files={"file": ("s.csv", f)}, data={"check": "true"}).json()
-    assert chk["status"] == "checked_accepted" and chk["rows_warned"] == 1
+    assert chk["status"] == "checked_partial" and chk["rows_ok"] == 1 and chk["rows_rejected"] == 1
     assert any("11-Z is not set up" in i["message"] for r in chk["rows"] for i in r["issues"])
     assert "19101" not in {s["admission_no"] for s in client.get("/api/students", headers=hdr).json()}
     saved = client.post("/api/setup/import/students", headers=hdr, files={"file": ("s.csv", f)}, data={"check": "false"}).json()
-    assert saved["status"] == "accepted"
+    assert saved["status"] == "partial"
+    assert "19102" not in {s["admission_no"] for s in client.get("/api/students", headers=hdr).json()}
     assert "19101" in {s["admission_no"] for s in client.get("/api/students", headers=hdr).json()}
     assert client.post("/api/setup/import/students", headers=hdr, files={"file": ("s.pdf", f)}).status_code == 422
 
@@ -63,9 +64,14 @@ def test_import_parents_makes_signins_and_slips(client):
     assert r["user"]["must_change"]
     h = {"Authorization": f"Bearer {r['token']}"}
     assert client.put("/api/me/password", headers=h, json={"new": slip["password"]}).status_code == 422
-    assert client.put("/api/me/password", headers=h, json={"new": "a-new-password"}).status_code == 200
-    assert not client.get("/api/me", headers=h).json()["must_change"]
+    r = client.put("/api/me/password", headers=h, json={"new": "a-new-password"})
+    assert r.status_code == 200
+    # The old sign-in stops working; the fresh one handed back keeps this person signed in.
+    assert client.get("/api/me", headers=h).status_code == 401
+    assert not client.get("/api/me", headers={"Authorization": f"Bearer {r.json()['token']}"}).json()["must_change"]
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
     assert client.put("/api/me/password", headers=h, json={"new": "another-one-1"}).status_code == 403
+    assert slip["username"] == "9000000001"
 
 
 def test_teacher_signins_in_bulk(client):

@@ -4,11 +4,13 @@ dune_edu decides who the person is and what they may see; Dune enforces that sco
 """
 from __future__ import annotations
 
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +23,7 @@ from .db import create_all, get_db
 from .models import User
 from .scopes import meta, school_name, scope_for, teacher_assignments
 from .security import check_password, current_user, make_token
+from .manage import login_name
 from .manage import router as manage_router
 from .setup import router as setup_router
 
@@ -42,11 +45,42 @@ class LoginBody(BaseModel):
     password: str
 
 
+# Wrong tries, kept in memory: one school, one app process. A restart clears them, which is fine.
+_wrong: dict[str, deque] = defaultdict(deque)
+
+
+def _paused(keys: list[str]) -> bool:
+    s = get_settings()
+    cutoff = time.monotonic() - s.lockout_minutes * 60
+    for k in keys:
+        q = _wrong[k]
+        while q and q[0] < cutoff:
+            q.popleft()
+    # A whole staff room shares one Wi-Fi address, so an address gets far more tries than one username.
+    return any(len(_wrong[k]) >= s.max_wrong_tries * (1 if k.startswith("u:") else 10) for k in keys)
+
+
+@app.get("/api/public")
+def public() -> dict:
+    """What the sign-in page shows before anyone signs in."""
+    return {"school": school_name(), "demo": get_settings().demo_accounts}
+
+
 @app.post("/api/auth/login")
-def login(body: LoginBody, db: Session = Depends(get_db)) -> dict:
-    user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
+def login(body: LoginBody, request: Request, db: Session = Depends(get_db)) -> dict:
+    name = login_name(body.username)
+    keys = [f"u:{name}", f"ip:{request.client.host if request.client else '-'}"]
+    s = get_settings()
+    if _paused(keys):
+        raise HTTPException(429, f"Too many wrong tries. Wait {s.lockout_minutes} minutes, or ask the school "
+                                 "office for a new password.")
+    user = db.scalar(select(User).where(User.username == name))
     if user is None or not user.active or not check_password(body.password, user.password_hash):
+        now = time.monotonic()
+        _wrong[keys[0]].append(now)
+        _wrong[keys[1]].append(now)
         raise HTTPException(401, "Wrong username or password")
+    _wrong.pop(keys[0], None)
     user.last_login_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     return {"token": make_token(user), "user": _me(user)}

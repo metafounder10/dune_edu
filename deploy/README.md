@@ -41,7 +41,7 @@ There are no demo accounts in an install. Make the principal's sign-in:
 docker compose exec app python -m app.first_admin "Mrs. S. Principal" --title Principal
 ```
 
-It prints a username and a temporary password. The principal signs in and picks their own password straight away.
+It prints a username (`principal`) and a temporary password. The principal signs in and picks their own password straight away.
 For the correspondent, run it again with `--title Correspondent --another`.
 
 ## 3. Get the school ready
@@ -52,11 +52,19 @@ Signed in as the principal, open **Set up**. The go-live checklist shows what is
 2. Holidays for the year. The register stays closed on those days.
 3. Classes and their groups (Maths-Bio, Maths-CS, Pure Science, Commerce).
 4. Starting lists from Excel or CSV, in this order: teachers, students, subject teachers, parents.
-   Every file is checked first and nothing is saved until you press Save.
+   Each list has a **Download Excel template** button with the right columns and a "How to fill" sheet.
+   Every file is checked first and nothing is saved until you press Save. A class that isn't set up,
+   or a subject that the class's group doesn't take, is refused rather than guessed.
 5. Class teachers and exams on **School**.
 6. Teacher sign-ins in one go, with slips to print. Parent sign-ins come from the parents list.
 
 Everyone signs in with the temporary password on their slip and chooses their own.
+
+Usernames:
+- **Parents:** their 10-digit mobile number, written any way (+91, spaces, a leading 0 all work).
+  One sign-in per mobile, so brothers and sisters share it. With no mobile on the list, `p` + the child's admission number.
+- **Teachers:** their staff code, e.g. `t014`.
+- **Principal / correspondent:** `principal` and `correspondent`.
 
 ## 4. Backups
 
@@ -90,4 +98,10 @@ cd deploy && ./backup.sh && docker compose up -d --build
 
 - Only the app's port (8080) is open. The database and engine are reachable only inside Docker.
 - `.env` holds the secrets. Keep it private, and keep a copy somewhere safe. A new install restoring old backups must use the same `TENANT_ID`.
-- Lost a slip? Reset that person's password on **School › Sign-ins** and print a new one.
+- Lost a slip or forgot a password? The principal or correspondent resets it on **School › Sign-ins** and prints a new slip.
+  Passwords are never sent by SMS or email.
+- If the principal and the correspondent both forget theirs:
+  `docker compose exec app python -m app.first_admin --reset principal`
+- Five wrong passwords in a row pause that username for 15 minutes.
+- Changing or resetting a password signs that person out on every other phone and computer.
+- `python scripts/role_check.py http://localhost:8080` walks every role on the **sample** school only (it adds people), then re-seed.
