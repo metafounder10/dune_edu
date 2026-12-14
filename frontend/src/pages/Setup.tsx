@@ -397,7 +397,7 @@ function ImportTab({ initial }: { initial: Kind }) {
             <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.txt" onChange={(e) => { setFile(e.target.files?.[0] ?? null); reset(); }} /></label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button className="btn primary" disabled={busy || !file} onClick={() => send(true)}>{busy && !report ? "Checking…" : "Check file"}</button>
-            <button className="btn" onClick={() => downloadTemplate(kind)}>Download template</button>
+            {!DEMO && <button className="btn" onClick={() => downloadTemplate(kind)}>Download template</button>}
             {DEMO && <button className="btn" disabled={busy} onClick={() => {
               const f = new File([SAMPLE_FILE[kind]], `sample-${kind}.csv`, { type: "text/csv" });
               setFile(f); reset(); send(true, f);
