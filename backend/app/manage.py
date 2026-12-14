@@ -20,7 +20,7 @@ from . import dune_client as dune
 from .config import get_settings
 from .db import get_db
 from .models import GuardianLink, User
-from .scopes import meta, scope_for
+from .scopes import meta, school_profile, scope_for
 from .security import check_password, current_user, hash_password
 
 router = APIRouter(prefix="/api")
@@ -140,7 +140,9 @@ def save_register(body: RegisterIn, user: User = Depends(current_user)) -> dict:
 @router.get("/students/{admission_no}/report")
 def report(admission_no: str, exam: str | None = None, user: User = Depends(current_user)) -> dict:
     out = dune.post(f"/students/{admission_no}/report", _body(user, exam_code=exam))
-    out["school"] = get_settings().school_name
+    p = school_profile()
+    out["school"] = p.get("name") or get_settings().school_name
+    out["school_address"] = p.get("address")
     return out
 
 
@@ -269,7 +271,8 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
         title = title or "Parent"
     pw = _temp_password()
     u = User(tenant_id=user.tenant_id, username=username, password_hash=hash_password(pw), role=body.role,
-             display_name=name, title=title or ("Principal" if body.role == "admin" else None), staff_code=staff_code)
+             display_name=name, title=title or ("Principal" if body.role == "admin" else None), staff_code=staff_code,
+             must_change=True)
     u.children = [GuardianLink(admission_no=k) for k in kids]
     db.add(u)
     db.commit()
@@ -314,6 +317,7 @@ def reset_password(user_id: int, user: User = Depends(current_user), db: Session
     u = _get(db, user, user_id)
     pw = _temp_password()
     u.password_hash = hash_password(pw)
+    u.must_change = True
     db.commit()
     return {"username": u.username, "temporary_password": pw}
 
@@ -353,16 +357,20 @@ def unlink_child(user_id: int, admission_no: str, user: User = Depends(current_u
 
 
 class PasswordIn(BaseModel):
-    current: str
+    current: str | None = None
     new: str
 
 
 @router.put("/me/password")
 def change_password(body: PasswordIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    if not check_password(body.current, user.password_hash):
+    # Someone who just signed in with a temporary password picks a new one without typing the old again.
+    if not user.must_change and not check_password(body.current or "", user.password_hash):
         raise HTTPException(403, "Your current password is not right")
     if len(body.new) < 8:
         raise HTTPException(422, "Use at least 8 characters")
+    if check_password(body.new, user.password_hash):
+        raise HTTPException(422, "Pick a password different from the temporary one")
     user.password_hash = hash_password(body.new)
+    user.must_change = False
     db.commit()
     return {"ok": True}

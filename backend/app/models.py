@@ -19,6 +19,9 @@ class User(Base):
     title: Mapped[str | None] = mapped_column(String(64))  # Principal, Correspondent, Maths teacher, Parent
     staff_code: Mapped[str | None] = mapped_column(String(32))   # teachers: links to Dune's teacher record
     active: Mapped[bool] = mapped_column(default=True)
+    # True after the school gives out a temporary password: the person picks their own at first sign-in.
+    must_change: Mapped[bool] = mapped_column(default=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     children: Mapped[list["GuardianLink"]] = relationship(back_populates="user", cascade="all, delete-orphan")

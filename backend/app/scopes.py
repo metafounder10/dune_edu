@@ -17,6 +17,26 @@ def meta(force: bool = False) -> dict:
     return _META[1]
 
 
+_SCHOOL: tuple[float, dict] | None = None
+
+
+def school_profile(force: bool = False) -> dict:
+    """The school's own details from Dune (name, address, calendar), cached for a minute."""
+    global _SCHOOL
+    if force or _SCHOOL is None or time.time() - _SCHOOL[0] > 60:
+        _SCHOOL = (time.time(), dune.get("/school"))
+    return _SCHOOL[1]
+
+
+def school_name() -> str:
+    from .config import get_settings
+
+    try:
+        return school_profile().get("name") or get_settings().school_name
+    except Exception:
+        return get_settings().school_name
+
+
 def teacher_assignments(user: User) -> list[dict]:
     return [a for a in meta()["assignments"] if a["staff_code"] == user.staff_code]
 

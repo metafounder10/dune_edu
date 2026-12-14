@@ -33,3 +33,17 @@ def create_all():
     from . import models  # noqa: F401
 
     Base.metadata.create_all(engine())
+    _add_missing_columns()
+
+
+def _add_missing_columns() -> None:
+    """Columns added after a database was first made. create_all only makes missing tables."""
+    from sqlalchemy import inspect, text
+
+    eng = engine()
+    have = {c["name"] for c in inspect(eng).get_columns("users")}
+    adds = {"must_change": "BOOLEAN NOT NULL DEFAULT FALSE", "last_login_at": "TIMESTAMP"}
+    with eng.begin() as conn:
+        for col, ddl in adds.items():
+            if col not in have:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))

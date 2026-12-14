@@ -52,3 +52,8 @@ def post(p: str, body: dict):
 
 def put(p: str, body: dict):
     return _request("PUT", p, json=body)
+
+
+def upload(p: str, filename: str, data: bytes, form: dict):
+    """Send a file on to the engine (multipart), with form fields."""
+    return _request("POST", p, files={"file": (filename, data)}, data={k: str(v) for k, v in form.items() if v is not None})

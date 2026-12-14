@@ -5,6 +5,7 @@ dune_edu decides who the person is and what they may see; Dune enforces that sco
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -18,9 +19,10 @@ from . import dune_client as dune
 from .config import get_settings
 from .db import create_all, get_db
 from .models import User
-from .scopes import meta, scope_for, teacher_assignments
+from .scopes import meta, school_name, scope_for, teacher_assignments
 from .security import check_password, current_user, make_token
 from .manage import router as manage_router
+from .setup import router as setup_router
 
 
 @asynccontextmanager
@@ -31,6 +33,7 @@ async def lifespan(_app):
 
 app = FastAPI(title="dune_edu", version="0.1.0", lifespan=lifespan)
 app.include_router(manage_router)
+app.include_router(setup_router)
 
 
 # ------------------------------------------------------------------ auth
@@ -44,12 +47,15 @@ def login(body: LoginBody, db: Session = Depends(get_db)) -> dict:
     user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
     if user is None or not user.active or not check_password(body.password, user.password_hash):
         raise HTTPException(401, "Wrong username or password")
+    user.last_login_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
     return {"token": make_token(user), "user": _me(user)}
 
 
 def _me(user: User) -> dict:
     out = {"id": user.id, "username": user.username, "name": user.display_name, "role": user.role,
-           "title": user.title, "school": get_settings().school_name}
+           "title": user.title, "school": school_name(),
+           "must_change": user.must_change}
     if user.role == "teacher":
         out["assignments"] = teacher_assignments(user)
         out["class_of"] = scope_for(user)["class_of"]
