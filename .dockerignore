@@ -1,0 +1,9 @@
+**/node_modules
+frontend/dist
+frontend/dist-demo
+**/*.db
+**/.env
+deploy/backups
+**/__pycache__
+**/.pytest_cache
+.git

@@ -19,6 +19,34 @@ function greeting() {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
+/* ------------------------------------------------------------------ before any marks are in */
+function FirstDays({ teacher }: { teacher: boolean }) {
+  const { me } = useAuth();
+  return (
+    <>
+      <PageHead title={`${greeting()}, ${me!.name}`} sub="No exam results yet. The dashboard fills in once the first marks are entered." />
+      <div className="quick" style={{ marginBottom: 16 }}>
+        {(me!.class_of ?? []).map((c) => <Link key={c} className="btn primary" to={`/attendance/${c}`}>Take today's register · {c}</Link>)}
+        {me!.role === "admin" && <Link className="btn primary" to="/setup">Go-live checklist</Link>}
+        <Link className="btn" to="/attendance">Attendance</Link>
+        <Link className="btn" to="/marks">Enter marks</Link>
+      </div>
+      <Card title={teacher ? "Getting started" : "Getting the school ready"}>
+        <ul className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
+          {teacher ? <>
+            <li>If you are a class teacher, take the register each morning from the button above.</li>
+            <li>Marks can be entered once the principal adds the first exam.</li>
+          </> : <>
+            <li>Follow the go-live checklist: school details, classes, students, teachers and sign-ins.</li>
+            <li>Add the first exam on School › Exams so teachers can enter marks.</li>
+            <li>Results, trends and students who need attention appear here after that.</li>
+          </>}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
 /* ------------------------------------------------------------------ principal / correspondent / teacher */
 function DashboardHome() {
   const { me } = useAuth();
@@ -30,6 +58,7 @@ function DashboardHome() {
   if (!data) return <Loading />;
   const teacher = data.kind === "teacher";
   const a = data.analytics;
+  if (!a.exam_code) return <FirstDays teacher={teacher} />;
   const k = a.kpis;
   const pass = meta?.pass_pct ?? 35;
   const prev = k.prev_exam ? examName(k.prev_exam) : undefined;
@@ -51,6 +80,7 @@ function DashboardHome() {
             <Link className="btn" to="/marks">Enter marks</Link>
             <Link className="btn" to="/attendance">Attendance</Link>
             {!teacher && <Link className="btn" to="/school?tab=signins">Sign-ins</Link>}
+            {me!.role === "admin" && <Link className="btn" to="/setup">Go-live checklist</Link>}
           </div>
           <Card className="summary">
             <div className="tag">{teacher ? "Your classes at a glance" : "The school at a glance"}</div>

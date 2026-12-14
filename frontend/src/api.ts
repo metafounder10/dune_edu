@@ -7,6 +7,7 @@ export interface Me {
   role: Role;
   title: string | null;
   school: string;
+  must_change?: boolean;
   assignments?: { staff_code: string; section_id: string; subject_code: string }[];
   children?: string[];
   class_of?: string[];
@@ -35,13 +36,14 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const { demoApi } = await import("./demo/mock");
     return demoApi(path, { method: opts.method ?? (opts.body ? "POST" : "GET"), body: opts.body }) as Promise<T>;
   }
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const form = typeof FormData !== "undefined" && opts.body instanceof FormData;
+  const headers: Record<string, string> = form ? {} : { "Content-Type": "application/json" };
   const t = tokenStore.get();
   if (t) headers.Authorization = `Bearer ${t}`;
   const r = await fetch(`/api${path}`, {
     method: opts.method ?? (opts.body ? "POST" : "GET"),
     headers,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    body: form ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (r.status === 401 && path !== "/auth/login") {
     tokenStore.clear();

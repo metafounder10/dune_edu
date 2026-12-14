@@ -54,7 +54,7 @@ export default function ReportCardPage() {
       <article className="report">
         <header className="rc-head">
           <div className="rc-brand"><span className="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#ffffff" strokeWidth="3" fill="none" strokeLinecap="round" /></svg></span>
-            <div><b>{data.school}</b><small>Progress report · {data.exam_name} · {data.academic_year}</small></div></div>
+            <div><b>{data.school}</b>{data.school_address && <small>{data.school_address}</small>}<small>Progress report · {data.exam_name} · {data.academic_year}</small></div></div>
           <span className={`chip ${data.result === "Pass" ? "good" : "warn"}`}>{data.result}</span>
         </header>
         <div className="rc-facts">

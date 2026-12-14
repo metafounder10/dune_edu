@@ -17,6 +17,8 @@ import Home from "./pages/Home";
 import Login from "./pages/Login";
 import StudentsPage from "./pages/Students";
 import SchoolPage from "./pages/School";
+import SetupPage from "./pages/Setup";
+import FirstPassword from "./pages/FirstPassword";
 import StudentView from "./pages/StudentView";
 import { UploadDetail, UploadsPage } from "./pages/Uploads";
 import "./styles.css";
@@ -27,6 +29,7 @@ function App() {
   const { me, loading } = useAuth();
   if (loading) return <Loading />;
   if (!me) return <Routes><Route path="*" element={<Login />} /></Routes>;
+  if (me.must_change) return <FirstPassword />;
   return (
     <MetaProvider key={me.id}>
       <Layout banner={DEMO ? <DemoBar /> : undefined}>
@@ -43,6 +46,7 @@ function App() {
           {me.role !== "parent" && <Route path="/attendance/:id" element={<RegisterPage />} />}
           <Route path="/ask" element={<AskPage />} />
           {me.role === "admin" && <Route path="/school" element={<SchoolPage />} />}
+          {me.role === "admin" && <Route path="/setup" element={<SetupPage />} />}
           {me.role === "admin" && <Route path="/uploads" element={<UploadsPage />} />}
           {me.role === "admin" && <Route path="/uploads/:id" element={<UploadDetail />} />}
           <Route path="*" element={<Navigate to="/" replace />} />

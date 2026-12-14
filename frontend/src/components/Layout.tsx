@@ -14,6 +14,7 @@ const I = {
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
   marks: "M4 20h4l10-10-4-4L4 16zM13 7l4 4",
   attendance: "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 14l2.5 2.5L16 12",
+  setup: "M9 4h6v3H9zM6 6H5v15h14V6h-1M8.5 12l2 2 4-4M8.5 17h7",
 };
 
 function Icon({ d }: { d: string }) {
@@ -39,6 +40,7 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
   links.push({ to: "/ask", label: "Ask Dune", icon: I.ask });
   if (me.role === "admin") {
     links.push({ to: "/school", label: "School", icon: I.school });
+    links.push({ to: "/setup", label: "Set up", icon: I.setup });
     links.push({ to: "/uploads", label: "Excel upload", icon: I.uploads });
   }
   return (

@@ -6,6 +6,7 @@ interface AuthState {
   loading: boolean;
   login: (u: string, p: string) => Promise<void>;
   logout: () => void;
+  setMe: (m: Me | null) => void;
 }
 
 const Ctx = createContext<AuthState>(null as unknown as AuthState);
@@ -28,7 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tokenStore.clear();
     setMe(null);
   };
-  return <Ctx.Provider value={{ me, loading, login, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, loading, login, logout, setMe }}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

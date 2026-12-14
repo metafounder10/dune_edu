@@ -39,6 +39,7 @@ export default function AttendancePage() {
           ))}
         </div>
       )}
+      {data.closed && <div className="notice" style={{ marginBottom: 14 }}>No school on {fmtDay(data.day)} ({data.closed}). Registers can't be taken that day.</div>}
       {notToday && data.day === (day ?? data.day) && !day && (
         <div className="notice" style={{ marginBottom: 14 }}>No registers have been taken today ({fmtDay(data.today)}) yet. Showing the last school day, {fmtDay(data.day)}.</div>
       )}
@@ -122,6 +123,7 @@ export function RegisterPage() {
   const [params, setParams] = useSearchParams();
   const day = params.get("day") || todayIso();
   const { data, error, reload } = useData<any>(`/register?section=${id}&day=${day}`);
+  const cal = useData<any>("/calendar");
   const [marks, setMarks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
@@ -147,9 +149,18 @@ export function RegisterPage() {
     }
   };
   const shift = (n: number) => {
+    // Step to the previous or next school day: a working day that isn't a holiday.
+    const c = cal.data;
+    const work: number[] = c?.working_days ?? [1, 2, 3, 4, 5];
+    const off = new Set<string>((c?.holidays ?? []).map((h: any) => h.day));
     const d = new Date(day + "T12:00:00Z");
-    do d.setUTCDate(d.getUTCDate() + n); while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-    const iso = d.toISOString().slice(0, 10);
+    let iso = day;
+    for (let i = 0; i < 60; i++) {
+      d.setUTCDate(d.getUTCDate() + n);
+      iso = d.toISOString().slice(0, 10);
+      if (c?.year_start && iso < c.year_start && n < 0) return;
+      if (work.includes(((d.getUTCDay() + 6) % 7) + 1) && !off.has(iso)) break;
+    }
     if (iso <= todayIso()) setParams({ day: iso }, { replace: true });
   };
   return (
@@ -169,7 +180,7 @@ export function RegisterPage() {
       </div>
       <Card title={fmtDay(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
         sub={data.taken ? `Taken${data.marked_by ? ` by ${data.marked_by}` : ""}${data.marked_at ? ` at ${new Date(data.marked_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}` : ""}`
-          : data.editable ? "Not taken yet. Everyone starts as present; tap the students who are not." : "Not taken yet."}
+          : data.editable ? "Not taken yet. Everyone starts as present; tap the students who are not." : data.closed ? "No school this day." : "Not taken yet."}
         right={data.editable ? <button className="btn" onClick={() => setMarks(Object.fromEntries(data.students.map((s: any) => [s.admission_no, "present"])))}>Mark all present</button> : undefined}>
         {!data.editable && data.why_not && <div className="notice" style={{ marginBottom: 12 }}>{data.why_not}</div>}
         <div className="table-wrap">

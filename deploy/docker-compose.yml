@@ -1,0 +1,44 @@
+# Dune Edu for one school, on the school's own computer. Everything stays on this machine.
+# Expects the engine checked out next to this repo:   ../../dune_v1   (see README.md in this folder)
+#   cp .env.example .env    # then change every secret in it
+#   docker compose up -d --build
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: dune
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dune"]
+      interval: 5s
+      retries: 20
+
+  dune:
+    build: ../../dune_v1
+    restart: unless-stopped
+    environment:
+      DUNE_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/dune
+      DUNE_API_KEYS: dune_edu:${DUNE_KEY:?set DUNE_KEY in .env}
+      DUNE_ACADEMIC_YEAR: ${ACADEMIC_YEAR:-2026-27}
+    depends_on:
+      db: { condition: service_healthy }
+    # no published port: only the app talks to the engine
+
+  app:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    environment:
+      EDU_DUNE_URL: http://dune:8100
+      EDU_DUNE_KEY: ${DUNE_KEY}
+      EDU_TENANT_ID: ${TENANT_ID:-school}
+      EDU_SCHOOL_NAME: ${SCHOOL_NAME:-Our School}
+      EDU_JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    volumes: [app-data:/data]
+    ports: ["${PORT:-8080}:8000"]
+    depends_on: [dune]
+
+volumes:
+  db-data:
+  app-data:

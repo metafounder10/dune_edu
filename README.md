@@ -8,6 +8,7 @@ Phase 1 is a pilot for one school: Class 11 and 12, Tamil Nadu State Board group
 - **Principal / correspondent (admin):** whole-school dashboard, every class and student, data uploads with row-level checks.
 - **Teacher:** home page with their own classes and students who need attention; can correct marks only for the subjects they teach. Every correction is kept with who, when and why.
 - **Parent:** sees only their own ward(s).
+- **Set up (principal):** school details and calendar, classes and groups, starting lists from Excel or CSV (checked before saving), sign-ins in bulk with printable slips, and a go-live checklist. Everyone picks their own password at first sign-in.
 - **Ask Dune:** questions in plain words, answered only from results the user is allowed to see.
 
 Access rules are enforced in the engine (in SQL), not only in the UI. A teacher or parent asking for a student outside their scope gets "not found".
@@ -43,6 +44,11 @@ Demo users: `principal`, `correspondent`, teachers by last name (e.g. `ganesh` f
 `parent1` (twins in 11-A), `parent2` (12-B). Password `demo123` for all.
 
 Settings use the `EDU_` prefix (`EDU_DUNE_URL`, `EDU_DUNE_KEY`, `EDU_JWT_SECRET`, `EDU_DATABASE_URL`). Change the JWT secret before any real use.
+
+## Install at a school
+
+See [deploy/README.md](deploy/README.md): Docker Compose on the school's own computer, a first-admin command,
+the go-live checklist under **Set up**, and daily backups.
 
 ## Click-through preview
 

@@ -1,0 +1,77 @@
+# Installing Dune Edu at the school
+
+Everything runs on one computer at the school. Marks, attendance and sign-ins never leave it.
+
+**Needs:** a computer that stays on during school hours (8 GB RAM is plenty for one school), Docker with Compose,
+and a fixed address on the school network so teachers can open it from their phones and laptops.
+
+## 1. First install
+
+```
+git clone https://github.com/metafounder10/dune_v1.git
+git clone https://github.com/metafounder10/dune_edu.git
+cd dune_edu/deploy
+cp .env.example .env        # change every value marked CHANGE, and set SCHOOL_NAME and TENANT_ID
+docker compose up -d --build
+```
+
+Open `http://<this computer's address>:8080`. The two repos must sit side by side (the engine is built from `../../dune_v1`).
+
+## 2. The first sign-in
+
+There are no demo accounts in an install. Make the principal's sign-in:
+
+```
+docker compose exec app python -m app.first_admin "Mrs. S. Principal" --title Principal
+```
+
+It prints a username and a temporary password. The principal signs in and picks their own password straight away.
+For the correspondent, run it again with `--title Correspondent --another`.
+
+## 3. Get the school ready
+
+Signed in as the principal, open **Set up**. The go-live checklist shows what is left:
+
+1. School details and the school year (working days, first and last day).
+2. Holidays for the year. The register stays closed on those days.
+3. Classes and their groups (Maths-Bio, Maths-CS, Pure Science, Commerce).
+4. Starting lists from Excel or CSV, in this order: teachers, students, subject teachers, parents.
+   Every file is checked first and nothing is saved until you press Save.
+5. Class teachers and exams on **School**.
+6. Teacher sign-ins in one go, with slips to print. Parent sign-ins come from the parents list.
+
+Everyone signs in with the temporary password on their slip and chooses their own.
+
+## 4. Backups
+
+```
+./backup.sh
+```
+
+saves the engine database and the sign-ins to `deploy/backups/` and keeps 30 days. Run it daily with cron, for example
+at 7:30 pm:
+
+```
+30 19 * * *  /path/to/dune_edu/deploy/backup.sh >> /path/to/dune_edu/deploy/backups/backup.log 2>&1
+```
+
+Copy `deploy/backups/` to a USB drive or a second machine every week, so a disk failure doesn't take the backups too.
+
+To put a backup back (this replaces everything entered since):
+
+```
+./restore.sh backups/dune-20270115-1930.dump backups/signins-20270115-1930.db
+```
+
+## 5. Updates
+
+```
+cd dune_v1 && git pull && cd ../dune_edu && git pull
+cd deploy && ./backup.sh && docker compose up -d --build
+```
+
+## Good to know
+
+- Only the app's port (8080) is open. The database and engine are reachable only inside Docker.
+- `.env` holds the secrets. Keep it private, and keep a copy somewhere safe. A new install restoring old backups must use the same `TENANT_ID`.
+- Lost a slip? Reset that person's password on **School › Sign-ins** and print a new one.

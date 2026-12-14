@@ -91,11 +91,12 @@ function register(c: Ctx, sec: string, day: string) {
   });
   const taken = students.some((x) => x._taken);
   const ct = classTeacher(c, sec);
-  const can = isClassTeacher(c, sec) && day <= today;
+  const closed = taken ? null : closedReason(c, day);
+  const can = isClassTeacher(c, sec) && day <= today && !closed;
   const mk = a.marked[sec]?.[day];
   return { section_id: sec, stream: s.stream, day, taken, marked_by: taken ? (mk?.[0] ?? ct?.teacher ?? null) : null,
-    marked_at: taken ? (mk?.[1] ?? `${day}T03:40:00+00:00`) : null, class_teacher: ct?.teacher ?? null, editable: can,
-    why_not: can ? null : day > today ? "This day is in the future" : "Only the class teacher or the principal can mark this register",
+    marked_at: taken ? (mk?.[1] ?? `${day}T03:40:00+00:00`) : null, class_teacher: ct?.teacher ?? null, editable: can, closed,
+    why_not: can ? null : closed ? closed : day > today ? "This day is in the future" : "Only the class teacher or the principal can mark this register",
     students: students.map(({ _taken, ...x }) => x), ...summ(students.map((x) => x.status)) };
 }
 
@@ -105,6 +106,8 @@ function saveRegister(c: Ctx, body: Dict) {
   if (!isClassTeacher(c, sec)) throw new ApiError(403, "Only the class teacher or the principal can mark this register");
   if (day > todayIso()) throw new ApiError(422, "You can't mark attendance for a future day");
   const a = attendance(c);
+  const shut = closedReason(c, day);
+  if (shut && !a.marked[sec]?.[day]) throw new ApiError(422, `No school that day (${shut})`);
   const ros = roster(c, sec);
   for (const [adm, st] of Object.entries<string>(marks)) {
     if (!ros.some((s) => s.admission_no === adm)) throw new ApiError(422, `Not in ${sec}: ${adm}`);
@@ -146,6 +149,7 @@ function overview(c: Ctx, q: URLSearchParams) {
   const low = studs.map((s) => ({ admission_no: s.admission_no, ...summ(statusesOf(c, s.admission_no)), student_name: s.name, section_id: s.section_id }))
     .filter((x) => x.days >= 10 && x.pct !== null && x.pct < a.watch_pct).sort((x, y) => (x.pct ?? 0) - (y.pct ?? 0) || x.student_name.localeCompare(y.student_name));
   return { day, today, school_days: days.length, registers_taken: sections.filter((s: Dict) => s.taken).length, classes: sections.length,
+    closed: sections.some((s: Dict) => s.taken) ? null : closedReason(c, day),
     on_day: summ(onDay), term: summ(studs.flatMap((x) => statusesOf(c, x.admission_no))), sections, trend,
     low: low.slice(0, 25), low_count: low.length, min_pct: a.min_pct, watch_pct: a.watch_pct };
 }
@@ -308,7 +312,7 @@ function reportCard(c: Ctx, adm: string, q: URLSearchParams) {
     rank_in_section: cur.rank_in_section, section_size: d.section_size, subjects_failed: cur.subjects_failed,
     result: cur.subjects_failed ? "Needs improvement" : "Pass", prev_exam: prev ? { name: name(prev.exam_code), pct: prev.pct } : null,
     attendance: a, class_teacher: classTeacher(c, sec)?.teacher ?? null, remark: remarks[`${adm}|${exam}`] ?? null,
-    remark_editable: isClassTeacher(c, sec), pass_pct: meta.pass_pct, school: c.me.school };
+    remark_editable: isClassTeacher(c, sec), pass_pct: meta.pass_pct, school: setupData(c)?.school.name ?? c.me.school, school_address: setupData(c)?.school.address ?? null };
 }
 
 function setRemark(c: Ctx, adm: string, body: Dict) {
@@ -459,6 +463,349 @@ function syncParent(c: Ctx, u: Dict) {
   if (p) p.wards = (u.children ?? []).map((k: Dict) => ({ ...k }));
 }
 
+/* ------------------------------------------------------------------ set-up (school, calendar, classes, imports, sign-ins) */
+const setupData = (c: Ctx): Dict => c.shared["/setup-data"];
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const isoDow = (day: string) => ((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+const WEEKDAY = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+export function closedReason(c: Ctx, day: string): string | null {
+  const sd = setupData(c);
+  if (!sd) return null;
+  const h = sd.holidays.find((x: Dict) => x.day === day);
+  if (h) return `Holiday: ${h.name}`;
+  if (sd.school.year_start && day < sd.school.year_start) return "Before the school year starts";
+  if (sd.school.year_end && day > sd.school.year_end) return "After the school year ends";
+  if (!sd.school.working_days.includes(isoDow(day))) return `${WEEKDAY[isoDow(day)]} is not a working day`;
+  return null;
+}
+
+function saveSchool(c: Ctx, body: Dict) {
+  ensureAdmin(c);
+  const name = String(body.name ?? "").trim();
+  if (!name) throw new ApiError(422, "School name is required");
+  if (body.year_start && body.year_end && body.year_end <= body.year_start) throw new ApiError(422, "The last school day must be after the first");
+  const days = Array.from(new Set((body.working_days ?? []).map(Number).filter((d: number) => d >= 1 && d <= 7))).sort() as number[];
+  if (!days.length) throw new ApiError(422, "Pick at least one working day");
+  const email = String(body.email ?? "").trim() || null;
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ApiError(422, "That email address doesn't look right");
+  const sd = setupData(c);
+  Object.assign(sd.school, { name, address: body.address || null, phone: body.phone || null, email, board: body.board || "Tamil Nadu State Board",
+    year_start: body.year_start || null, year_end: body.year_end || null, working_days: days });
+  for (const x of Object.values(c.users) as Dict[]) x.me.school = name;
+  c.me.school = name;
+  return { ...sd.school };
+}
+
+function calendarOut(c: Ctx) {
+  const sd = setupData(c);
+  const today = todayIso();
+  return { working_days: sd.school.working_days, year_start: sd.school.year_start, year_end: sd.school.year_end,
+    holidays: [...sd.holidays].sort((a: Dict, b: Dict) => a.day.localeCompare(b.day)), today, today_closed: closedReason(c, today) };
+}
+
+function addHolidays(c: Ctx, body: Dict) {
+  ensureAdmin(c);
+  const name = String(body.name ?? "").trim();
+  if (!name) throw new ApiError(422, "Give the holiday a name");
+  const start = body.start, end = body.end || body.start;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new ApiError(422, "Pick a date");
+  if (end < start) throw new ApiError(422, "The last day must be on or after the first");
+  const days: string[] = [];
+  for (let d = new Date(`${start}T00:00:00Z`); iso(d) <= end; d.setUTCDate(d.getUTCDate() + 1)) days.push(iso(d));
+  if (days.length > 62) throw new ApiError(422, "A holiday can be at most 62 days long");
+  const a = attendance(c);
+  const taken = days.filter((d) => a.days.includes(d));
+  if (taken.length) throw new ApiError(409, `Registers were already taken on ${taken.map((d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })).join(", ")}`);
+  const sd = setupData(c);
+  sd.holidays = [...sd.holidays.filter((h: Dict) => !days.includes(h.day)), ...days.map((day) => ({ day, name }))];
+  return calendarOut(c).holidays;
+}
+
+function streams(c: Ctx): Dict[] { return setupData(c).streams; }
+
+function classSubjects(c: Ctx) {
+  const m = adminMeta(c);
+  return school(c).sections.map((s: Dict) => {
+    const st = streams(c).find((x) => x.stream === s.stream);
+    const codes = Array.from(new Set([...(st?.subjects ?? []).map((x: Dict) => x.subject_code),
+      ...m.assignments.filter((a: Dict) => a.section_id === s.section_id).map((a: Dict) => a.subject_code)]));
+    return { section_id: s.section_id, grade: s.grade, stream: s.stream, subjects: codes.map((code) => {
+      const a = m.assignments.find((x: Dict) => x.section_id === s.section_id && x.subject_code === code && x.staff_code);
+      return { subject_code: code, subject_name: subjectName(c, code), staff_code: a?.staff_code ?? null, teacher: a ? teacherName(c, a.staff_code) : null };
+    }) };
+  }).sort((a: Dict, b: Dict) => a.section_id.localeCompare(b.section_id));
+}
+
+function addSection(c: Ctx, body: Dict) {
+  ensureAdmin(c);
+  const grade = Number(body.grade), letter = String(body.letter ?? "").trim().toUpperCase();
+  if (![11, 12].includes(grade)) throw new ApiError(422, "The pilot covers Class 11 and 12");
+  if (!/^[A-Z]$/.test(letter)) throw new ApiError(422, "Use one letter for the section, like A or E");
+  const st = streams(c).find((x) => x.stream === body.stream);
+  if (!st) throw new ApiError(422, "Pick a group");
+  const id = `${grade}-${letter}`;
+  if (school(c).sections.some((s: Dict) => s.section_id === id)) throw new ApiError(409, `Class ${id} already exists`);
+  for (const m of allMetas(c)) {
+    if (m.subjects) for (const sb of st.subjects) if (!m.subjects.some((x: Dict) => x.subject_code === sb.subject_code)) m.subjects.push({ ...sb });
+  }
+  for (const x of Object.values(c.users) as Dict[]) if (x.me.role === "admin") {
+    const m = x.routes["/meta"];
+    m.sections.push({ section_id: id, grade, stream: st.stream });
+    m.sections.sort((a: Dict, b: Dict) => a.section_id.localeCompare(b.section_id));
+  }
+  school(c).sections.push({ section_id: id, grade, stream: st.stream, students: 0, class_teacher: null,
+    teachers: st.subjects.map((sb: Dict) => ({ subject_code: sb.subject_code, subject_name: sb.name, staff_code: null, teacher: null })) });
+  school(c).sections.sort((a: Dict, b: Dict) => a.section_id.localeCompare(b.section_id));
+  return { section_id: id, grade, stream: st.stream };
+}
+
+function removeSection(c: Ctx, id: string) {
+  ensureAdmin(c);
+  const s = school(c).sections.find((x: Dict) => x.section_id === id);
+  if (!s) throw new ApiError(404, "Class not found");
+  if (allStudents(c).some((d) => d.student.section_id === id)) throw new ApiError(409, `Class ${id} has students. Move them to another class first.`);
+  const a = attendance(c);
+  if (a.marked[id] && Object.keys(a.marked[id]).length) throw new ApiError(409, `Registers were taken for ${id}, so it can't be removed`);
+  school(c).sections = school(c).sections.filter((x: Dict) => x.section_id !== id);
+  for (const m of allMetas(c)) {
+    if (m.sections) m.sections = m.sections.filter((x: Dict) => x.section_id !== id);
+    if (m.assignments) m.assignments = m.assignments.filter((x: Dict) => x.section_id !== id);
+    if (m.class_teachers) m.class_teachers = m.class_teachers.filter((x: Dict) => x.section_id !== id);
+  }
+  return { ok: true };
+}
+
+/* imports: the preview reads CSV in the browser and runs the same checks the installed app runs */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", q = false;
+  const t = text.replace(/^﻿/, "");
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) {
+      if (ch === '"' && t[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && t[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const ALIASES: Record<string, string[]> = {
+  admission_no: ["admissionno", "admissionnumber", "admno", "admnno", "adm", "admission", "studentadmissionno"],
+  name: ["name", "studentname", "nameofthestudent", "student", "studentsname"],
+  section: ["section", "class", "classsection", "std", "standard", "div", "division"],
+  roll_no: ["rollno", "rollnumber", "roll"],
+  staff_code: ["staffcode", "staffid", "teachercode", "teacherid", "empid", "employeeid", "empcode"],
+  teacher_name: ["teachername", "teacher", "staffname", "nameoftheteacher"],
+  email: ["email", "emailid", "mail"],
+  subject: ["subject", "subjectname", "paper"],
+  parent_name: ["parentname", "parent", "guardian", "guardianname", "fathername", "mothername", "parentguardianname"],
+  relation: ["relation", "relationship"],
+  phone: ["phone", "mobile", "mobileno", "phoneno", "contact", "contactno"],
+};
+const NEED: Record<string, string[]> = {
+  students: ["admission_no", "name", "section"], teachers: ["staff_code", "teacher_name"],
+  "subject-teachers": ["staff_code", "section", "subject"], parents: ["parent_name", "admission_no"],
+};
+const LABEL: Record<string, string> = { admission_no: "admission number", name: "student name", section: "class", staff_code: "staff code",
+  teacher_name: "teacher name", subject: "subject", parent_name: "parent name" };
+
+async function importList(c: Ctx, kind: string, body: any) {
+  ensureAdmin(c);
+  if (!NEED[kind]) throw new ApiError(404, "Pick students, teachers, subject-teachers or parents");
+  const file: File | null = body?.get?.("file") ?? null;
+  const check = String(body?.get?.("check") ?? "true") !== "false";
+  if (!file) throw new ApiError(422, "Choose a file");
+  if (!/\.(csv|txt)$/i.test(file.name)) throw new ApiError(422, "The preview reads CSV files only. The installed app also reads Excel (.xlsx).");
+  const text: string = typeof (file as any).text === "function" ? await file.text()
+    : await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsText(file); });
+  const cells = parseCsv(text);
+  let hi = -1, cols: Record<string, number> = {};
+  for (let i = 0; i < Math.min(cells.length, 15) && hi < 0; i++) {
+    const found: Record<string, number> = {};
+    cells[i].forEach((h, j) => { for (const [canon, names] of Object.entries(ALIASES)) if (names.includes(norm(h)) && !(canon in found)) found[canon] = j; });
+    if (kind === "teachers" && found.name !== undefined && found.teacher_name === undefined) found.teacher_name = found.name;
+    if (NEED[kind].every((k) => k in found)) { hi = i; cols = found; }
+  }
+  if (hi < 0) throw new ApiError(422, `Missing required column(s): ${NEED[kind].map((k) => LABEL[k]).join(", ")}`);
+  const recs = cells.slice(hi + 1).map((r, n) => ({ row: hi + n + 2, v: Object.fromEntries(Object.entries(cols).map(([k, j]) => [k, (r[j] ?? "").trim()])) as Dict }));
+  const rows: Dict[] = [];
+  const issue = (row: number, status: string, level: string, message: string) => {
+    let r = rows.find((x) => x.row === row);
+    if (!r) rows.push(r = { row, status, issues: [] });
+    if (status === "rejected") r.status = "rejected";
+    r.issues.push({ level, message });
+  };
+  const apply: (() => void)[] = [];
+  const secs = school(c).sections;
+  let parentsOut: Dict | null = null;
+  if (kind === "students") {
+    const seen = new Set<string>();
+    for (const { row, v } of recs) {
+      const errs: string[] = [];
+      if (!v.admission_no) errs.push("Admission number is blank");
+      if (!v.name) errs.push("Student name is blank");
+      const sec = String(v.section ?? "").toUpperCase().replace(/\s+/g, "").replace(/^(XI|11)[-/]?/, "11-").replace(/^(XII|12)[-/]?/, "12-");
+      const grade = Number(sec.split("-")[0]);
+      if (!v.section) errs.push("Class is blank");
+      else if (![11, 12].includes(grade)) errs.push(`Class ${v.section} is outside Class 11 and 12`);
+      else if (!secs.some((s: Dict) => s.section_id === sec)) errs.push(`Class ${sec} is not set up yet. Add it on the Classes tab first.`);
+      if (v.admission_no && seen.has(v.admission_no)) errs.push("Same admission number twice in this file");
+      if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
+      seen.add(v.admission_no);
+      const old = detail(c, v.admission_no)?.student;
+      if (old && old.name !== v.name) issue(row, "warned", "warning", `Name changed from '${old.name}' to '${v.name}'`);
+      if (old && old.section_id !== sec) issue(row, "warned", "warning", `Moves from ${old.section_id} to ${sec}`);
+      let roll: string | null = v.roll_no || null;
+      const clash = roll ? roster(c, sec).find((s) => s.roll_no === roll && s.admission_no !== v.admission_no) : null;
+      if (clash) { issue(row, "warned", "warning", `Roll number ${roll} in ${sec} belongs to ${clash.name}; a new one will be given`); roll = null; }
+      apply.push(() => saveStudent(c, { admission_no: v.admission_no, name: v.name, section_id: sec, roll_no: roll ?? (old?.section_id === sec ? old.roll_no : null), status: "active" }, old ? v.admission_no : null));
+    }
+  } else if (kind === "teachers") {
+    for (const { row, v } of recs) {
+      const errs: string[] = [];
+      if (!v.staff_code) errs.push("Staff code is blank");
+      if (!v.teacher_name) errs.push("Teacher name is blank");
+      if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
+      const old = staff(c).find((t) => t.staff_code === v.staff_code);
+      if (old && old.name !== v.teacher_name) issue(row, "warned", "warning", `Name changed from '${old.name}' to '${v.teacher_name}'`);
+      apply.push(() => {
+        if (old) { for (const m of allMetas(c)) for (const t of m.teachers ?? []) if (t.staff_code === v.staff_code) t.name = v.teacher_name; return; }
+        for (const m of allMetas(c)) if (m.teachers) m.teachers.push({ staff_code: v.staff_code, name: v.teacher_name, email: v.email || null, active: true });
+        school(c).teachers.push({ staff_code: v.staff_code, teacher: v.teacher_name, username: null, classes: [], subjects: [] });
+      });
+    }
+  } else if (kind === "subject-teachers") {
+    for (const { row, v } of recs) {
+      const sec = String(v.section ?? "").toUpperCase().replace(/\s+/g, "");
+      const s = secs.find((x: Dict) => x.section_id === sec);
+      const st = s ? streams(c).find((x) => x.stream === s.stream) : null;
+      const sb = st?.subjects.find((x: Dict) => norm(x.name) === norm(v.subject) || norm(x.subject_code) === norm(v.subject));
+      const errs: string[] = [];
+      if (!staff(c).some((t) => t.staff_code === v.staff_code)) errs.push(`No teacher with staff code ${v.staff_code || "(blank)"}`);
+      if (!s) errs.push(`Class ${v.section || "(blank)"} is not set up`);
+      else if (!sb) errs.push(`${v.subject || "(blank)"} is not a subject of ${sec} (${s.stream})`);
+      if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
+      const cur = s.teachers.find((t: Dict) => t.subject_code === sb.subject_code);
+      if (cur?.staff_code && cur.staff_code !== v.staff_code) issue(row, "warned", "warning", `${sb.name} in ${sec} moves from ${cur.teacher} to ${teacherName(c, v.staff_code)}`);
+      apply.push(() => setAssignment(c, { section_id: sec, subject_code: sb.subject_code, staff_code: v.staff_code }));
+    }
+  } else {
+    const users = usersList(c);
+    const linked = new Set(users.filter((u) => u.role === "parent").flatMap((u) => (u.children ?? []).map((k: Dict) => `${u.name.toLowerCase()}|${k.admission_no}`)));
+    const groups = new Map<string, Dict>();
+    for (const { row, v } of recs) {
+      const name = String(v.parent_name ?? "").replace(/\s+/g, " ").trim();
+      const st = v.admission_no ? detail(c, v.admission_no)?.student : null;
+      const errs: string[] = [];
+      if (!name) errs.push("Parent name is blank");
+      if (!v.admission_no) errs.push("Admission number is blank");
+      else if (!st) errs.push(`No student with admission number ${v.admission_no}`);
+      else if (st.status === "left") errs.push(`${st.name} has left the school`);
+      if (errs.length) { errs.forEach((e) => issue(row, "rejected", "error", e)); continue; }
+      if (linked.has(`${name.toLowerCase()}|${v.admission_no}`)) { issue(row, "skipped", "info", `${name} already signs in for ${st.name}`); continue; }
+      const key = `${name.toLowerCase()}|${norm(v.phone ?? "")}`;
+      const g = groups.get(key) ?? { name, children: [] as Dict[] };
+      groups.set(key, g);
+      if (g.children.some((k: Dict) => k.admission_no === v.admission_no)) { issue(row, "skipped", "info", "Same child listed twice"); continue; }
+      g.children.push({ admission_no: v.admission_no, name: st.name, section_id: st.section_id });
+    }
+    parentsOut = { parents: groups.size, preview: [...groups.values()].slice(0, 8) };
+    apply.push(() => {
+      parentsOut!.slips = [...groups.values()].map((g) => {
+        const r = addUser(c, { role: "parent", name: g.name, children: g.children.map((k: Dict) => k.admission_no) });
+        setupData(c).never_signed_in.push(r.user.username);
+        return { name: g.name, role: "parent", username: r.user.username, password: r.temporary_password,
+          detail: g.children.map((k: Dict) => `${k.name} (${k.section_id})`).join(", "), section_id: g.children[0]?.section_id ?? null };
+      });
+    });
+  }
+  rows.sort((a, b) => a.row - b.row);
+  const rejected = rows.filter((r) => r.status === "rejected").length;
+  const warned = rows.filter((r) => r.status === "warned").length;
+  const skipped = rows.filter((r) => r.status === "skipped").length;
+  const okRows = recs.length - rejected - warned - skipped;
+  const usable = kind === "parents" ? parentsOut!.parents : okRows + warned;
+  const status = !usable ? "rejected" : rejected ? "partial" : "accepted";
+  const out: Dict = { batch_id: null, dataset: kind, filename: file.name, rows_total: recs.length, rows_ok: okRows, rows_warned: warned,
+    rows_rejected: rejected, rows_skipped: skipped, file_issues: [], rows, ...(kind === "parents" ? { parents: parentsOut!.parents } : {}) };
+  if (check) return { ...out, status: `checked_${status}`, ...(kind === "parents" ? { preview: parentsOut!.preview } : {}) };
+  if (usable) apply.forEach((f) => f());
+  return { ...out, status, records_written: kind === "parents" ? parentsOut!.slips?.length ?? 0 : usable, ...(kind === "parents" ? { slips: parentsOut!.slips ?? [] } : {}) };
+}
+
+function signinGaps(c: Ctx) {
+  ensureAdmin(c);
+  const users = usersList(c);
+  const have = new Set(users.filter((u) => u.role === "teacher" && u.active).map((u) => u.staff_code));
+  const covered = new Set(users.filter((u) => u.role === "parent" && u.active).flatMap((u) => (u.children ?? []).map((k: Dict) => k.admission_no)));
+  const studs = allStudents(c).map((d) => d.student).filter((s) => s.status !== "left");
+  const never = new Set(setupData(c).never_signed_in);
+  return { teachers_without: staff(c).filter((t) => t.active !== false && !have.has(t.staff_code)),
+    students_without_parent: studs.filter((s) => !covered.has(s.admission_no)).length, students: studs.length,
+    never_signed_in: users.filter((u) => u.active && never.has(u.username)).map((u) => ({ name: u.name, username: u.username, role: u.role })) };
+}
+
+function teacherSignins(c: Ctx, body: Dict) {
+  const gaps = new Map(signinGaps(c).teachers_without.map((t) => [t.staff_code, t]));
+  const pick = (body.staff_codes ?? [...gaps.keys()]).filter((k: string) => gaps.has(k));
+  return { slips: pick.map((code: string) => {
+    const t = gaps.get(code)!;
+    const r = addUser(c, { role: "teacher", name: t.name, staff_code: code });
+    setupData(c).never_signed_in.push(r.user.username);
+    const classes = Array.from(new Set(adminMeta(c).assignments.filter((a: Dict) => a.staff_code === code).map((a: Dict) => a.section_id))).sort();
+    return { name: t.name, role: "teacher", username: r.user.username, password: r.temporary_password, detail: classes.join(", ") || "No classes yet", section_id: null };
+  }) };
+}
+
+function readiness(c: Ctx) {
+  ensureAdmin(c);
+  const sd = setupData(c);
+  const cls = classSubjects(c);
+  const studs = allStudents(c).map((d) => d.student).filter((s) => s.status === "active");
+  const g = signinGaps(c);
+  const today = todayIso();
+  const cts = new Set(adminMeta(c).class_teachers.map((x: Dict) => x.section_id));
+  return { school: { name: sd.school.name, dates: !!(sd.school.year_start && sd.school.year_end), working_days: sd.school.working_days },
+    classes: cls.length, classes_empty: cls.filter((s: Dict) => !studs.some((x) => x.section_id === s.section_id)).map((s: Dict) => s.section_id),
+    students: studs.length, teachers: staff(c).filter((t) => t.active !== false).length,
+    subject_slots: cls.reduce((n: number, s: Dict) => n + s.subjects.length, 0),
+    subject_slots_open: cls.flatMap((s: Dict) => s.subjects.filter((x: Dict) => !x.staff_code).map((x: Dict) => `${s.section_id} ${x.subject_name}`)),
+    class_teachers_missing: cls.filter((s: Dict) => !cts.has(s.section_id)).map((s: Dict) => s.section_id),
+    exams: adminMeta(c).exams.length, holidays_ahead: sd.holidays.filter((h: Dict) => h.day >= today).length,
+    signins: { admins: usersList(c).filter((u) => u.role === "admin" && u.active).length, teachers_without: g.teachers_without.length,
+      students_without_parent: g.students_without_parent, never_signed_in: g.never_signed_in.length } };
+}
+
+function setupRoutes(c: Ctx, base: string, method: string, body: any): { hit: true; value: any } | null {
+  const ok = (value: any) => ({ hit: true as const, value });
+  if (!setupData(c)) return null;
+  if (base === "/setup/school" && method === "GET") return ok({ ...setupData(c).school });
+  if (base === "/setup/school" && method === "PUT") return ok(saveSchool(c, body));
+  if (base === "/calendar") { ensureStaff(c); return ok(calendarOut(c)); }
+  if (base === "/setup/holidays" && method === "POST") return ok(addHolidays(c, body));
+  const hd = base.match(/^\/setup\/holidays\/(\d{4}-\d{2}-\d{2})$/);
+  if (hd && method === "DELETE") { ensureAdmin(c); const sd = setupData(c); sd.holidays = sd.holidays.filter((h: Dict) => h.day !== hd[1]); return ok(calendarOut(c).holidays); }
+  if (base === "/setup/classes" && method === "GET") { ensureAdmin(c); return ok({ classes: classSubjects(c), streams: streams(c) }); }
+  if (base === "/setup/classes" && method === "POST") return ok(addSection(c, body));
+  const sc = base.match(/^\/setup\/classes\/([^/]+)$/);
+  if (sc && method === "DELETE") return ok(removeSection(c, sc[1]));
+  const im = base.match(/^\/setup\/import\/([a-z-]+)$/);
+  if (im && method === "POST") return ok(importList(c, im[1], body));
+  if (base === "/setup/signins" && method === "GET") return ok(signinGaps(c));
+  if (base === "/setup/signins/teachers" && method === "POST") { ensureAdmin(c); return ok(teacherSignins(c, body)); }
+  if (base === "/setup/readiness") return ok(readiness(c));
+  return null;
+}
+
 /* ------------------------------------------------------------------ router */
 export function opsApi(c: Ctx, path: string, opts: { method?: string; body?: any }): { hit: true; value: any } | null {
   const method = opts.method ?? "GET";
@@ -466,6 +813,7 @@ export function opsApi(c: Ctx, path: string, opts: { method?: string; body?: any
   const q = new URLSearchParams(query);
   const body = opts.body ?? {};
   const ok = (value: any) => ({ hit: true as const, value });
+  if (base.startsWith("/setup") || base === "/calendar") return setupRoutes(c, base, method, opts.body);
   if (base === "/attendance" && method === "GET") return ok(overview(c, q));
   if (base === "/register" && method === "GET") { ensureStaff(c); return ok(register(c, q.get("section") ?? "", q.get("day") || todayIso())); }
   if (base === "/register" && method === "PUT") { ensureStaff(c); return ok(saveRegister(c, body)); }

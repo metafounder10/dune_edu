@@ -96,6 +96,12 @@ with httpx.Client(base_url=BASE + "/api", timeout=60) as c:
                     if rc.get("remark"):
                         remarks[f"{adm}|{rc['exam_code']}"] = rc["remark"]
                 shared["/remarks"] = remarks
+            if "/setup-data" not in shared:
+                cal = get("/calendar")
+                shared["/setup-data"] = {"school": get("/setup/school"), "holidays": cal["holidays"],
+                                         "streams": get("/setup/classes")["streams"],
+                                         "never_signed_in": [u["username"] for u in get("/setup/signins")["never_signed_in"]
+                                                             if u["username"] not in USERS]}
             R["/uploads"] = get("/uploads")
             for b in R["/uploads"]:
                 shared.setdefault(f"/uploads/{b['batch_id']}", get(f"/uploads/{b['batch_id']}"))
