@@ -33,16 +33,35 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/    # 200
 Then open the address from a teacher's phone on the school Wi-Fi. If the computer opens it but phones can't,
 the computer's firewall is blocking port 8080.
 
-## 2. The first sign-in
+## 2. The first sign-ins
 
-There are no demo accounts in an install. Make the principal's sign-in:
+There are no demo accounts in an install. Sign-ins come in two layers:
+
+- **metadatum super admins** look after the install: they add schools, make each school's principal and correspondent
+  sign-ins, reset those passwords, switch a sign-in or a whole school off, and read the change log of who added or changed whom.
+  They can't open students, marks, attendance or Ask Dune. Their accounts are kept in their own table in the app's
+  database, apart from every school's sign-ins.
+- **School sign-ins** (principal, correspondent, teachers, parents) belong to one school and see only that school.
+
+Make the first super admin on the install machine:
 
 ```
-docker compose exec app python -m app.first_admin "Mrs. S. Principal" --title Principal
+docker compose exec app python -m app.platform_admin "Mr. A. Example" --username aexample
 ```
 
-It prints a username (`principal`) and a temporary password. The principal signs in and picks their own password straight away.
-For the correspondent, run it again with `--title Correspondent --another`.
+It prints a temporary password. Open `http://<this computer>:8080/platform`, sign in and pick a password of at least
+10 characters. More super admins are added from the console's **Super admins** page.
+A super admin who loses their password: `docker compose exec app python -m app.platform_admin --reset aexample`.
+
+In the console, **Add a school** takes the school's name, a short school code such as `sunrise-vellore`, and the
+principal's and correspondent's names. It shows their sign-in slips to print. The school code is what staff and
+parents type at sign-in when the install holds more than one school; with a single school nobody needs it.
+
+The older route still works as a fallback, for example when no super admin is set up yet:
+
+```
+docker compose exec app python -m app.first_admin "Mrs. S. Principal" --title Principal --school sunrise-vellore
+```
 
 ## 3. Get the school ready
 
@@ -100,8 +119,9 @@ cd deploy && ./backup.sh && docker compose up -d --build
 - `.env` holds the secrets. Keep it private, and keep a copy somewhere safe. A new install restoring old backups must use the same `TENANT_ID`.
 - Lost a slip or forgot a password? The principal or correspondent resets it on **School › Sign-ins** and prints a new slip.
   Passwords are never sent by SMS or email.
-- If the principal and the correspondent both forget theirs:
-  `docker compose exec app python -m app.first_admin --reset principal`
+- If the principal and the correspondent both forget theirs, a super admin gives a new one from the school's page in the
+  console. Teachers and parents always go to their school office.
+- Each school's **School › Change log** shows who added, switched off or reset which sign-in; the console shows it for every school.
 - Five wrong passwords in a row pause that username for 15 minutes.
 - Changing or resetting a password signs that person out on every other phone and computer.
 - `python scripts/role_check.py http://localhost:8080` walks every role on the **sample** school only (it adds people), then re-seed.

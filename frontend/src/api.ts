@@ -1,4 +1,4 @@
-export type Role = "admin" | "teacher" | "parent";
+export type Role = "admin" | "teacher" | "parent" | "superadmin";
 
 export interface Me {
   id: number;
@@ -7,6 +7,7 @@ export interface Me {
   role: Role;
   title: string | null;
   school: string;
+  school_code?: string;
   must_change?: boolean;
   assignments?: { staff_code: string; section_id: string; subject_code: string }[];
   children?: string[];
@@ -14,15 +15,28 @@ export interface Me {
 }
 
 const TOKEN = "dune_edu_token";
+const KIND = "dune_edu_kind";   // "platform" for a metadatum super admin's sign-in
+const SCHOOL = "dune_edu_school";
 
 export const DEMO = import.meta.env.VITE_DEMO === "1";
 
 let memToken: string | null = DEMO ? "principal" : null;
 const safe = <T,>(f: () => T, fallback: T) => { try { return f(); } catch { return fallback; } };
+let memKind: string | null = null;
 export const tokenStore = {
   get: () => (DEMO ? memToken : safe(() => localStorage.getItem(TOKEN), null)),
-  set: (t: string) => { memToken = t; if (!DEMO) safe(() => localStorage.setItem(TOKEN, t), undefined); },
-  clear: () => { memToken = null; if (!DEMO) safe(() => localStorage.removeItem(TOKEN), undefined); },
+  set: (t: string, kind: "school" | "platform" = "school") => {
+    memToken = t; memKind = kind;
+    if (!DEMO) safe(() => { localStorage.setItem(TOKEN, t); localStorage.setItem(KIND, kind); }, undefined);
+  },
+  clear: () => { memToken = null; memKind = null; if (!DEMO) safe(() => { localStorage.removeItem(TOKEN); localStorage.removeItem(KIND); }, undefined); },
+  isPlatform: () => (DEMO ? memKind : safe(() => localStorage.getItem(KIND), null)) === "platform",
+};
+
+/** The school code typed at sign-in, kept on this phone or computer so it is asked only once. */
+export const schoolStore = {
+  get: () => (DEMO ? "" : safe(() => localStorage.getItem(SCHOOL) ?? "", "")),
+  set: (c: string) => { if (!DEMO) safe(() => localStorage.setItem(SCHOOL, c), undefined); },
 };
 
 export class ApiError extends Error {
@@ -45,9 +59,10 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     headers,
     body: form ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (r.status === 401 && path !== "/auth/login") {
+  if (r.status === 401 && path !== "/auth/login" && path !== "/platform/login") {
+    const platform = tokenStore.isPlatform();
     tokenStore.clear();
-    window.location.href = "/login";
+    window.location.href = platform ? "/platform" : "/login";
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(r.status, typeof data.detail === "string" ? data.detail : data.detail?.message ?? "Something went wrong", data.detail);

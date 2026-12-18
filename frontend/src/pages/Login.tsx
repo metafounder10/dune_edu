@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, DEMO as DEMO_BUILD } from "../api";
+import { api, DEMO as DEMO_BUILD, schoolStore } from "../api";
 import { useAuth } from "../auth";
 
 const DEMO = [
@@ -8,6 +8,8 @@ const DEMO = [
   { u: "ganesh", label: "Maths teacher" }, { u: "kalaiselvi", label: "Botany & Zoology teacher" },
   { u: "parent1", label: "Parent of twins" }, { u: "parent2", label: "Parent (12-B)" },
 ];
+
+type Pub = { school: string | null; school_code?: string | null; multi_school?: boolean; demo: boolean };
 
 export default function Login() {
   const { login } = useAuth();
@@ -17,15 +19,20 @@ export default function Login() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
-  const [pub, setPub] = useState<{ school: string; demo: boolean } | null>(null);
-  useEffect(() => { api<{ school: string; demo: boolean }>("/public").then(setPub).catch(() => setPub(null)); }, []);
+  const [code, setCode] = useState(schoolStore.get());
+  const [pub, setPub] = useState<Pub | null>(null);
+  const lookUp = (c: string) => api<Pub>(`/public${c.trim() ? `?school=${encodeURIComponent(c.trim().toLowerCase())}` : ""}`)
+    .then(setPub).catch(() => setPub(null));
+  useEffect(() => { lookUp(code); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const showDemo = DEMO_BUILD || !!pub?.demo;
+  // Several schools on one install: ask which school. A code typed before is remembered on this device.
+  const askSchool = !!pub?.multi_school || !!schoolStore.get();
 
   const go = async (username: string, password: string) => {
     setBusy(true);
     setErr(null);
     try {
-      await login(username, password);
+      await login(username, password, askSchool ? code : undefined);
       nav("/");
     } catch (e: any) {
       setErr(e.message);
@@ -40,7 +47,7 @@ export default function Login() {
       <div className="login-art">
         <div className="brand" style={{ padding: 0 }}>
           <span className="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><path d="M3 22c5-7 9-7 13-3s6 2 13-3" stroke="#f6c46a" strokeWidth="3" fill="none" strokeLinecap="round" /></svg></span>
-          <span><b>Dune Edu</b><small>{pub?.school ?? "by metadatum"}</small></span>
+          <span><b>Dune Edu</b><small>{pub?.school || "by metadatum"}</small></span>
         </div>
         <div>
           <h1>Every mark, every class, one clear picture.</h1>
@@ -54,6 +61,9 @@ export default function Login() {
       <div className="login-form">
         <form onSubmit={submit}>
           <h2>Sign in</h2>
+          {askSchool && <label>School code<input value={code} onChange={(e) => setCode(e.target.value)} onBlur={() => lookUp(code)}
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="from your school office" style={{ width: "100%", marginTop: 4 }} /></label>}
+          {askSchool && pub?.school_code && <span className="muted small" style={{ marginTop: -6 }}>{pub.school}</span>}
           <label>Username<input value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{ width: "100%", marginTop: 4 }} /></label>
           <span className="muted small" style={{ marginTop: -6 }}>Parents: your mobile number. Teachers: your staff code.</span>
           <label>Password<input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" style={{ width: "100%", marginTop: 4 }} /></label>

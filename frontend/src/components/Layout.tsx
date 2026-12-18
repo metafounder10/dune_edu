@@ -16,6 +16,8 @@ const I = {
   marks: "M4 20h4l10-10-4-4L4 16zM13 7l4 4",
   attendance: "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 14l2.5 2.5L16 12",
   setup: "M9 4h6v3H9zM6 6H5v15h14V6h-1M8.5 12l2 2 4-4M8.5 17h7",
+  log: "M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5",
+  shield: "M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z",
 };
 
 function Icon({ d }: { d: string }) {
@@ -29,17 +31,22 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
   const { me, logout } = useAuth();
   const nav = useNavigate();
   if (!me) return null;
-  const links: { to: string; label: string; icon: string; end?: boolean }[] = [
+  const out = () => { const platform = me.role === "superadmin"; logout(); if (platform) nav("/platform"); };
+  const links: { to: string; label: string; icon: string; end?: boolean }[] = me.role === "superadmin" ? [
+    { to: "/", label: "Schools", icon: I.school, end: true },
+    { to: "/changes", label: "Change log", icon: I.log },
+    { to: "/admins", label: "Super admins", icon: I.shield },
+  ] : [
     { to: "/", label: me.role === "parent" ? "My ward" : "Home", icon: I.home, end: true },
   ];
-  if (me.role !== "parent") {
+  if (me.role === "superadmin") { /* the console has no school pages */ } else if (me.role !== "parent") {
     links.push({ to: "/analytics", label: "Analytics", icon: I.analytics });
     links.push({ to: "/classes", label: "Classes", icon: I.classes });
     links.push({ to: "/students", label: "Students", icon: I.students });
     links.push({ to: "/marks", label: "Enter marks", icon: I.marks });
     links.push({ to: "/attendance", label: "Attendance", icon: I.attendance });
   }
-  links.push({ to: "/ask", label: "Ask Dune", icon: I.ask });
+  if (me.role !== "superadmin") links.push({ to: "/ask", label: "Ask Dune", icon: I.ask });
   if (me.role === "admin") {
     links.push({ to: "/school", label: "School", icon: I.school });
     links.push({ to: "/setup", label: "Set up", icon: I.setup });
@@ -66,7 +73,7 @@ export function Layout({ children, banner }: { children: ReactNode; banner?: Rea
             <Initials name={me.name} />
             <span className="who"><b>{me.name}</b><small>{me.title}</small></span>
             <button className="icon-btn" title="Change password" aria-label="Change password" onClick={() => nav("/password")}><Icon d={I.key} /></button>
-            <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={logout}><Icon d={I.logout} /></button>
+            <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={out}><Icon d={I.logout} /></button>
           </div>
         </aside>
         <main className="main">{children}</main>

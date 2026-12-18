@@ -1,10 +1,11 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { api, Me, tokenStore } from "./api";
+import { api, Me, schoolStore, tokenStore } from "./api";
 
 interface AuthState {
   me: Me | null;
   loading: boolean;
-  login: (u: string, p: string) => Promise<void>;
+  login: (u: string, p: string, school?: string) => Promise<void>;
+  platformLogin: (u: string, p: string) => Promise<void>;
   logout: () => void;
   setMe: (m: Me | null) => void;
 }
@@ -17,19 +18,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!tokenStore.get()) return;
-    api<Me>("/me").then(setMe).catch(() => tokenStore.clear()).finally(() => setLoading(false));
+    api<Me>(tokenStore.isPlatform() ? "/platform/me" : "/me").then(setMe).catch(() => tokenStore.clear()).finally(() => setLoading(false));
   }, []);
 
-  const login = async (username: string, password: string) => {
-    const r = await api<{ token: string; user: Me }>("/auth/login", { body: { username, password } });
+  const login = async (username: string, password: string, school?: string) => {
+    const r = await api<{ token: string; user: Me }>("/auth/login", { body: { username, password, school: school || null } });
     tokenStore.set(r.token);
+    if (school) schoolStore.set(school.trim().toLowerCase());
+    setMe(r.user);
+  };
+  const platformLogin = async (username: string, password: string) => {
+    const r = await api<{ token: string; user: Me }>("/platform/login", { body: { username, password } });
+    tokenStore.set(r.token, "platform");
     setMe(r.user);
   };
   const logout = () => {
     tokenStore.clear();
     setMe(null);
   };
-  return <Ctx.Provider value={{ me, loading, login, logout, setMe }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, loading, login, platformLogin, logout, setMe }}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

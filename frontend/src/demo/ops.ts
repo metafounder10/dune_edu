@@ -1,6 +1,7 @@
 // Preview mode: the day-to-day screens (marks entry, registers, report cards, sign-ins, set-up) worked out
 // in the browser from the captured sample school. Changes live only in this tab, like the rest of the preview.
 import { ApiError, todayIso } from "../api";
+import { HOME, changes, initPlatform, record, who } from "./platform";
 
 type Dict = Record<string, any>;
 interface Ctx { users: Dict; shared: Dict; me: Dict; u: Dict }
@@ -414,7 +415,7 @@ export const mobile = (raw: string): string | null => {
   else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
   return /^[6-9]\d{9}$/.test(d) ? d : null;
 };
-const usersList = (c: Ctx): Dict[] => (Object.values(c.users).find((x: any) => x.routes["/manage/users"]) as Dict).routes["/manage/users"];
+export const usersList = (c: Ctx): Dict[] => (Object.values(c.users).find((x: any) => x.routes["/manage/users"]) as Dict).routes["/manage/users"];
 const tempPassword = () => `${["mango", "river", "lotus", "tiger", "cloud", "pearl", "maple", "coral"][Math.floor(Math.random() * 8)]}-${1000 + Math.floor(Math.random() * 9000)}`;
 const childRow = (c: Ctx, adm: string) => ({ admission_no: adm, relation: "parent", name: detail(c, adm)?.student.name ?? null, section_id: detail(c, adm)?.student.section_id ?? null });
 
@@ -464,6 +465,7 @@ function addUser(c: Ctx, body: Dict) {
     title: body.title || (body.role === "teacher" ? "Teacher" : body.role === "parent" ? "Parent" : "Principal"), staff_code, phone, active: true, last_login_at: null,
     ...(body.role === "parent" ? { children: kids.map((k) => childRow(c, k)) } : {}) };
   list.push(user);
+  record(who(c.me), "signin.added", HOME, who(user), user.title);
   if (body.role === "parent") school(c).parents.push({ name, username, wards: user.children!.map((k: Dict) => ({ ...k })) });
   return { user, temporary_password: tempPassword() };
 }
@@ -879,23 +881,31 @@ export function opsApi(c: Ctx, path: string, opts: { method?: string; body?: any
   if (base === "/manage/assignments") return ok(setAssignment(c, body));
   if (base === "/manage/users" && method === "POST") return ok(addUser(c, body));
   if (base === "/manage/users") { ensureAdmin(c); return ok(usersList(c)); }
+  if (base === "/manage/changes") { ensureAdmin(c); initPlatform(c.shared["/setup-data"]?.school?.name ?? "Sample school"); return ok(changes(HOME, Math.min(Number(q.get("limit") || 200), 500))); }
   const mu = base.match(/^\/manage\/users\/(\d+)(?:\/(reset-password|children)(?:\/([^/]+))?)?$/);
   if (mu) {
     ensureAdmin(c);
     const u = userById(c, Number(mu[1]));
     if (!mu[2] && method === "PATCH") {
       if (body.active === false && u.username === c.me.username) throw new ApiError(409, "You can't switch off your own sign-in");
+      const was = `${u.name}|${u.title}`;
       if (body.name !== undefined) u.name = String(body.name).trim();
       if (body.title !== undefined) u.title = body.title || null;
-      if (body.active !== undefined) u.active = !!body.active;
+      if (`${u.name}|${u.title}` !== was) record(who(c.me), "signin.edited", HOME, who(u));
+      if (body.active !== undefined && !!body.active !== u.active) {
+        u.active = !!body.active;
+        record(who(c.me), u.active ? "signin.on" : "signin.off", HOME, who(u));
+      }
       return ok(u);
     }
+    if (mu[2] === "reset-password") record(who(c.me), "signin.reset", HOME, who(u));
     if (mu[2] === "reset-password") return ok({ username: u.username, temporary_password: tempPassword() });
     if (mu[2] === "children" && method === "POST") {
       if (u.role !== "parent") throw new ApiError(422, "Only parent sign-ins can be linked to students");
       if (!detail(c, body.admission_no)) throw new ApiError(404, `No student with admission number ${body.admission_no}`);
       if ((u.children ?? []).some((k: Dict) => k.admission_no === body.admission_no)) throw new ApiError(409, "Already linked");
       u.children = [...(u.children ?? []), childRow(c, body.admission_no)];
+      record(who(c.me), "child.linked", HOME, who(u), body.admission_no);
       syncParent(c, u);
       const live = c.users[u.username];
       if (live && !live.visible.includes(body.admission_no)) live.visible.push(body.admission_no);
@@ -904,6 +914,7 @@ export function opsApi(c: Ctx, path: string, opts: { method?: string; body?: any
     if (mu[2] === "children" && method === "DELETE" && mu[3]) {
       if (!(u.children ?? []).some((k: Dict) => k.admission_no === mu[3])) throw new ApiError(404, "Not linked");
       u.children = u.children.filter((k: Dict) => k.admission_no !== mu[3]);
+      record(who(c.me), "child.unlinked", HOME, who(u), mu[3]);
       syncParent(c, u);
       const live = c.users[u.username];
       if (live) live.visible = live.visible.filter((a: string) => a !== mu[3]);

@@ -55,8 +55,8 @@ def client(tmp_path_factory):
     (HERE / "test_edu.db").unlink(missing_ok=True)
 
 
-def login(client, username):
-    r = client.post("/api/auth/login", json={"username": username, "password": "demo123"})
+def login(client, username, school="edu-test"):
+    r = client.post("/api/auth/login", json={"username": username, "password": "demo123", "school": school})
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["token"]}
 

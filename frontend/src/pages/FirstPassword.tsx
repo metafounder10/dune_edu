@@ -12,14 +12,16 @@ export default function FirstPassword({ change, onDone }: { change?: boolean; on
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!me) return null;
+  const platform = me.role === "superadmin";
+  const min = platform ? 10 : 8;   // a super admin reaches every school, so a longer password
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (p1 !== p2) { setErr("The two passwords don't match"); return; }
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ token?: string }>("/me/password", { method: "PUT", body: change ? { current: cur, new: p1 } : { new: p1 } });
-      if (r.token) tokenStore.set(r.token);
+      const r = await api<{ token?: string }>(platform ? "/platform/me/password" : "/me/password", { method: "PUT", body: change ? { current: cur, new: p1 } : { new: p1 } });
+      if (r.token) tokenStore.set(r.token, platform ? "platform" : "school");
       setMe({ ...me, must_change: false });
       onDone?.();
     } catch (e: any) {
@@ -45,12 +47,12 @@ export default function FirstPassword({ change, onDone }: { change?: boolean; on
       <div className="login-form">
         <form onSubmit={submit}>
           <h2>Choose your password</h2>
-          <span className="muted small">Username <code>{me.username}</code>. Use at least 8 characters.</span>
+          <span className="muted small">Username <code>{me.username}</code>. Use at least {min} characters.</span>
           {change && <label>Current password<input type="password" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" style={{ width: "100%", marginTop: 4 }} /></label>}
           <label>New password<input type="password" value={p1} onChange={(e) => setP1(e.target.value)} autoComplete="new-password" style={{ width: "100%", marginTop: 4 }} /></label>
           <label>Type it again<input type="password" value={p2} onChange={(e) => setP2(e.target.value)} autoComplete="new-password" style={{ width: "100%", marginTop: 4 }} /></label>
           {err && <div className="error">{err}</div>}
-          <button className="btn primary" disabled={busy || p1.length < 8 || !p2 || (change && !cur)}>{busy ? "Saving…" : "Save and continue"}</button>
+          <button className="btn primary" disabled={busy || p1.length < min || !p2 || (change && !cur)}>{busy ? "Saving…" : "Save and continue"}</button>
           {change ? <button type="button" className="btn link" onClick={onDone}>Cancel</button>
             : <button type="button" className="btn link" onClick={logout}>Sign out</button>}
         </form>

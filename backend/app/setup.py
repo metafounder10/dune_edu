@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import dune_client as dune
 from .db import get_db
+from .audit import record
 from .manage import _admin, _body, _roster, _staff, _temp_password, _today, mobile, parent_username, teacher_username
 from .models import GuardianLink, User
 from .scopes import meta, school_profile
@@ -155,7 +156,7 @@ def _parent_rows(data: bytes, filename: str) -> tuple[list[tuple[int, dict]], li
 def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) -> dict:
     rows, columns = _parent_rows(data, filename)
     roster = _roster(user)
-    existing = {u.username for u in db.scalars(select(User)).all()}
+    existing = set(db.scalars(select(User.username).where(User.tenant_id == user.tenant_id)).all())
     parents = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.role == "parent")).all()
     linked = {(u.display_name.lower(), c.admission_no) for u in parents for c in u.children}
     by_phone = {u.phone or u.username: u for u in parents if (u.phone or mobile(u.username))}
@@ -243,6 +244,9 @@ def _parents(data: bytes, filename: str, user: User, db: Session, save: bool) ->
         db.add(u)
         db.flush()
         slips.append(_slip(u, pw, g["children"]))
+    if slips or added:
+        record(db, user, "signin.imported", tenant_id=user.tenant_id, target=filename[:160],
+               detail=f"{len(slips)} parent sign-ins made, {added} children linked to existing sign-ins")
     db.commit()
     out["slips"] = slips
     out["records_written"] = len(slips)
@@ -316,6 +320,9 @@ def teacher_signins(body: BulkIn, user: User = Depends(current_user), db: Sessio
         db.add(u)
         db.flush()
         slips.append(_slip(u, pw, detail=", ".join(sorted(classes.get(code, []))) or "No classes yet"))
+    if slips:
+        record(db, user, "signin.imported", tenant_id=user.tenant_id, target="Teacher sign-in slips",
+               detail=f"{len(slips)} teacher sign-ins made: " + ", ".join(s["username"] for s in slips)[:300])
     db.commit()
     return {"slips": slips}
 

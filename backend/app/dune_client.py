@@ -5,6 +5,7 @@ import httpx
 from fastapi import HTTPException
 
 from .config import get_settings
+from .tenancy import current_tenant
 
 _override: httpx.Client | None = None   # tests pass the engine's own TestClient here
 
@@ -15,7 +16,7 @@ def use_client(client: httpx.Client | None) -> None:
 
 
 def _path(p: str) -> str:
-    return f"/v1/tenants/{get_settings().tenant_id}{p}"
+    return f"/v1/tenants/{current_tenant()}{p}"
 
 
 def _handle(r: httpx.Response):

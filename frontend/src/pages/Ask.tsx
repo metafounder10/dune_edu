@@ -60,7 +60,7 @@ export default function AskPage() {
           {busy && <div className="bubble dune muted">Thinking…</div>}
           <div ref={end} />
         </div>
-        <div className="suggest">{SUGGEST[me?.role ?? "admin"].map((s) => <button key={s} className={/teacher|Ganesh/.test(s) ? "feature" : ""} onClick={() => ask(s)}>{s}</button>)}</div>
+        <div className="suggest">{(SUGGEST[(me?.role === "superadmin" ? "admin" : me?.role ?? "admin") as "admin"] ?? []).map((s: string) => <button key={s} className={/teacher|Ganesh/.test(s) ? "feature" : ""} onClick={() => ask(s)}>{s}</button>)}</div>
         <form className="ask-form" onSubmit={submit}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a question…" />
           <button className="btn primary" disabled={busy || !q.trim()}>Ask</button>

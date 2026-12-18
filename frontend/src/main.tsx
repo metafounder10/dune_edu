@@ -19,6 +19,7 @@ import StudentsPage from "./pages/Students";
 import SchoolPage from "./pages/School";
 import SetupPage from "./pages/Setup";
 import FirstPassword from "./pages/FirstPassword";
+import { AdminsPage, ChangesPage, PlatformLogin, PlatformSchoolPage, SchoolsPage } from "./pages/Platform";
 import StudentView from "./pages/StudentView";
 import { UploadDetail, UploadsPage } from "./pages/Uploads";
 import "./styles.css";
@@ -30,9 +31,20 @@ function App() {
   const loc = useLocation();
   const nav = useNavigate();
   if (loading) return <Loading />;
-  if (!me) return <Routes><Route path="*" element={<Login />} /></Routes>;
+  if (!me) return <Routes><Route path="/platform" element={<PlatformLogin />} /><Route path="*" element={<Login />} /></Routes>;
   if (me.must_change) return <FirstPassword />;
   if (loc.pathname === "/password") return <FirstPassword change onDone={() => nav("/")} />;
+  if (me.role === "superadmin") return (
+    <Layout banner={DEMO ? <DemoBar /> : undefined}>
+      <Routes>
+        <Route path="/" element={<SchoolsPage />} />
+        <Route path="/schools/:code" element={<PlatformSchoolPage />} />
+        <Route path="/changes" element={<ChangesPage />} />
+        <Route path="/admins" element={<AdminsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
   return (
     <MetaProvider key={me.id}>
       <Layout banner={DEMO ? <DemoBar /> : undefined}>

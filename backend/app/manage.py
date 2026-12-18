@@ -21,7 +21,9 @@ from .config import get_settings
 from .db import get_db
 from .models import GuardianLink, User
 from .scopes import meta, school_profile, scope_for
+from .audit import record
 from .security import check_password, current_user, hash_password, make_token, password_changed
+from .tenancy import current_tenant
 
 router = APIRouter(prefix="/api")
 IST = ZoneInfo("Asia/Kolkata")
@@ -244,11 +246,16 @@ def login_name(raw: str) -> str:
     return mobile(s) or s if re.fullmatch(r"[+\d\s()-]{10,18}", s) else s
 
 
+def taken(username: str, db: Session) -> bool:
+    """Usernames are unique inside one school."""
+    return db.scalar(select(User.id).where(User.tenant_id == current_tenant(), User.username == username)) is not None
+
+
 def _free(base: str, db: Session) -> str:
     base = re.sub(r"[^a-z0-9._-]", "", base.lower())[:28] or "user"
     base = base if len(base) >= 3 else (base + "000")[:3]
     cand, n = base, 1
-    while db.scalar(select(User).where(User.username == cand)):
+    while taken(cand, db):
         n += 1
         cand = f"{base}-{n}"
     return cand
@@ -261,7 +268,7 @@ def teacher_username(staff_code: str, db: Session) -> str:
 
 def parent_username(phone: str | None, admission_no: str | None, db: Session) -> str:
     """Parents sign in with their mobile number; with none on file, p + their child's admission number."""
-    if phone and not db.scalar(select(User).where(User.username == phone)):
+    if phone and not taken(phone, db):
         return phone
     return _free(f"p{admission_no}" if admission_no else "parent", db)
 
@@ -290,9 +297,9 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
             raise HTTPException(422, f"{body.phone} doesn't look like a 10-digit mobile number")
     if body.username:
         username = _clean_username(body.username)
-        if db.scalar(select(User).where(User.username == username)):
+        if taken(username, db):
             raise HTTPException(409, f"The username {username} is taken")
-    elif phone and db.scalar(select(User).where(User.username == phone)):
+    elif phone and taken(phone, db):
         raise HTTPException(409, f"{phone} already signs in as a parent. Link the child to that sign-in instead")
     else:
         username = None
@@ -302,7 +309,8 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
             known = {t["staff_code"]: t for t in meta(force=True)["teachers"]}
             if body.staff_code not in known:
                 raise HTTPException(404, "Teacher not found in the staff list")
-            if db.scalar(select(User).where(User.staff_code == body.staff_code, User.active.is_(True))):
+            if db.scalar(select(User).where(User.tenant_id == user.tenant_id, User.staff_code == body.staff_code,
+                                           User.active.is_(True))):
                 raise HTTPException(409, "That teacher already has a sign-in")
             staff_code = body.staff_code
         else:
@@ -326,6 +334,8 @@ def add_user(body: UserIn, user: User = Depends(current_user), db: Session = Dep
              must_change=True, phone=phone)
     u.children = [GuardianLink(admission_no=k) for k in kids]
     db.add(u)
+    record(db, user, "signin.added", tenant_id=user.tenant_id, target=u,
+           detail=f"{u.title or u.role}" + (f", children {', '.join(kids)}" if kids else ""))
     db.commit()
     db.refresh(u)
     return {"user": _user_out(u, _roster(user) if kids else None), "temporary_password": pw}
@@ -350,14 +360,19 @@ def edit_user(user_id: int, body: UserEdit, user: User = Depends(current_user), 
     u = _get(db, user, user_id)
     if body.active is False and u.id == user.id:
         raise HTTPException(409, "You can't switch off your own sign-in")
+    before = (u.display_name, u.title)
     if body.name is not None:
         if not body.name.strip():
             raise HTTPException(422, "Name is required")
         u.display_name = re.sub(r"\s+", " ", body.name).strip()
     if body.title is not None:
         u.title = body.title.strip() or None
-    if body.active is not None:
+    if (u.display_name, u.title) != before:
+        record(db, user, "signin.edited", tenant_id=user.tenant_id, target=u,
+               detail=f"was {before[0]}" + (f", {before[1]}" if before[1] else ""))
+    if body.active is not None and body.active != u.active:
         u.active = body.active
+        record(db, user, "signin.on" if body.active else "signin.off", tenant_id=user.tenant_id, target=u)
     db.commit()
     return _user_out(u, _roster(user) if u.role == "parent" else None)
 
@@ -370,6 +385,7 @@ def reset_password(user_id: int, user: User = Depends(current_user), db: Session
     u.password_hash = hash_password(pw)
     u.must_change = True
     password_changed(u)
+    record(db, user, "signin.reset", tenant_id=user.tenant_id, target=u)
     db.commit()
     return {"username": u.username, "temporary_password": pw}
 
@@ -391,6 +407,7 @@ def link_child(user_id: int, body: ChildIn, user: User = Depends(current_user), 
     if any(c.admission_no == body.admission_no for c in u.children):
         raise HTTPException(409, "Already linked")
     u.children.append(GuardianLink(admission_no=body.admission_no, relation=body.relation or "parent"))
+    record(db, user, "child.linked", tenant_id=user.tenant_id, target=u, detail=body.admission_no)
     db.commit()
     return _user_out(u, roster)
 
@@ -404,6 +421,7 @@ def unlink_child(user_id: int, admission_no: str, user: User = Depends(current_u
     if link is None:
         raise HTTPException(404, "Not linked")
     u.children.remove(link)
+    record(db, user, "child.unlinked", tenant_id=user.tenant_id, target=u, detail=admission_no)
     db.commit()
     return _user_out(u, _roster(user))
 
@@ -428,3 +446,15 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
     db.commit()
     # Other phones and computers signed in as this person are signed out; this one gets a fresh sign-in.
     return {"ok": True, "token": make_token(user)}
+
+
+@router.get("/manage/changes")
+def changes(limit: int = 100, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """This school's change log: who added or changed which sign-in, newest first."""
+    from .audit import out
+    from .models import AuditLog
+
+    _admin(user)
+    rows = db.scalars(select(AuditLog).where(AuditLog.tenant_id == user.tenant_id)
+                      .order_by(AuditLog.at.desc(), AuditLog.id.desc()).limit(max(1, min(limit, 500)))).all()
+    return [out(r) for r in rows]

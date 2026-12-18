@@ -5,36 +5,48 @@ import time
 
 from . import dune_client as dune
 from .models import User
+from .tenancy import current_tenant
 
-_META: tuple[float, dict] | None = None
+# Kept per school: one install can serve several.
+_META: dict[str, tuple[float, dict]] = {}
 
 
 def meta(force: bool = False) -> dict:
     """School reference data from Dune, cached for a minute."""
-    global _META
-    if force or _META is None or time.time() - _META[0] > 60:
-        _META = (time.time(), dune.get("/meta"))
-    return _META[1]
+    t = current_tenant()
+    hit = _META.get(t)
+    if force or hit is None or time.time() - hit[0] > 60:
+        hit = _META[t] = (time.time(), dune.get("/meta"))
+    return hit[1]
 
 
-_SCHOOL: tuple[float, dict] | None = None
+_SCHOOL: dict[str, tuple[float, dict]] = {}
 
 
 def school_profile(force: bool = False) -> dict:
     """The school's own details from Dune (name, address, calendar), cached for a minute."""
-    global _SCHOOL
-    if force or _SCHOOL is None or time.time() - _SCHOOL[0] > 60:
-        _SCHOOL = (time.time(), dune.get("/school"))
-    return _SCHOOL[1]
+    t = current_tenant()
+    hit = _SCHOOL.get(t)
+    if force or hit is None or time.time() - hit[0] > 60:
+        hit = _SCHOOL[t] = (time.time(), dune.get("/school"))
+    return hit[1]
 
 
 def school_name() -> str:
+    """The school's name: from its details in Dune, else the schools list, else the install's setting."""
     from .config import get_settings
+    from .db import SessionLocal
+    from .models import School
 
     try:
-        return school_profile().get("name") or get_settings().school_name
+        name = school_profile().get("name")
     except Exception:
-        return get_settings().school_name
+        name = None
+    if not name:
+        with SessionLocal() as db:
+            sch = db.get(School, current_tenant())
+            name = sch.name if sch else None
+    return name or get_settings().school_name
 
 
 def teacher_assignments(user: User) -> list[dict]:

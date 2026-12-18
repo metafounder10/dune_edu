@@ -2,7 +2,8 @@
 // so the screens can be clicked through without the engine or backend. Corrections made here live
 // only in this browser tab.
 import { ApiError } from "../api";
-import { opsApi, studentAttendance } from "./ops";
+import { opsApi, studentAttendance, usersList } from "./ops";
+import { HOME, endPlatform, platformApi, platformSession, schoolOff } from "./platform";
 
 type Dict = Record<string, any>;
 let store: { users: Dict; shared: Dict } | null = null;
@@ -121,7 +122,13 @@ function analytics(u: Dict, shared: Dict, q: URLSearchParams) {
 export async function demoApi(path: string, opts: { method?: string; body?: any }): Promise<any> {
   const { users, shared } = await load();
   await new Promise((r) => setTimeout(r, 120));
-  if (path === "/public") return { school: shared["/setup-data"]?.school?.name ?? "Sample school", demo: true };
+  const homeName = shared["/setup-data"]?.school?.name ?? "Sample school";
+  if (path.startsWith("/public")) return { school: homeName, school_code: HOME, multi_school: false, demo: true };
+  if (path.startsWith("/platform/")) {
+    const r = platformApi(path, opts, () => usersList({ users, shared } as any), homeName);
+    if (path === "/platform/login") current = null;
+    return r;
+  }
   if (path === "/auth/login") {
     opts.body = { ...opts.body, username: String(opts.body?.username ?? "").trim().toLowerCase() };
     const u = users[opts.body?.username];
@@ -130,11 +137,15 @@ export async function demoApi(path: string, opts: { method?: string; body?: any 
     const off = Object.values(users).flatMap((x: any) => x.routes["/manage/users"] ?? []).find((x: any) => x.username === opts.body?.username && !x.active);
     if (off) throw new ApiError(401, "This sign-in has been switched off by the school");
     if (!u || opts.body?.password !== "demo123") throw new ApiError(401, "Wrong username or password");
+    if (schoolOff(HOME)) throw new ApiError(403, "Sign-in for this school is switched off. Please contact metadatum.");
     current = opts.body.username;
+    endPlatform();
     return { token: current, user: u.me };
   }
+  if (platformSession()) throw new ApiError(403, "A metadatum super admin sign-in can't open school records");
   const u = current ? users[current] : null;
   if (!u) throw new ApiError(401, "Please sign in");
+  if (schoolOff(HOME)) throw new ApiError(403, "Sign-in for this school is switched off. Please contact metadatum.");
   const me = u.me;
   if (path === "/me") return me;
   if (path === "/me/password") {

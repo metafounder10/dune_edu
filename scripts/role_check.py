@@ -2,7 +2,8 @@
 
     python scripts/role_check.py [http://localhost:8000]
 
-Walks what the principal, correspondent, a teacher and a parent do, and what each must NOT be able to do,
+Walks what the principal, correspondent, a teacher, a parent and a metadatum super admin do, and what each
+must NOT be able to do,
 then prints PASS/FAIL per step. It changes data (adds people, imports lists), so run it on the sample
 school only, then re-seed. Needs httpx and openpyxl.
 """
@@ -24,8 +25,11 @@ def check(step: str, ok: bool, got=""):
     print(("PASS " if ok else "FAIL ") + f"[{role}] {step}" + ("" if ok else f"  -> {str(got)[:300]}"))
 
 
-def login(username: str, password: str = "demo123") -> dict:
-    r = c.post("/auth/login", json={"username": username, "password": password})
+SCHOOL: str | None = None   # the sample school's code, read from the sign-in page
+
+
+def login(username: str, password: str = "demo123", school: str | None = None) -> dict:
+    r = c.post("/auth/login", json={"username": username, "password": password, "school": school or SCHOOL})
     return {"Authorization": f"Bearer {r.json()['token']}"} if r.status_code == 200 else {}
 
 
@@ -54,6 +58,7 @@ def issues(r: dict) -> list[str]:
 # ------------------------------------------------------------------ anyone
 role = "anyone"
 pub = c.get("/public").json()
+SCHOOL = pub.get("school_code")
 check("sign-in page shows the school name", bool(pub.get("school")), pub)
 check("wrong password is refused", c.post("/auth/login", json={"username": "principal", "password": "nope"}).status_code == 401)
 check("no sign-in, no data", c.get("/home").status_code == 401)
@@ -217,6 +222,50 @@ for what, call in [("marks entry", lambda: c.get("/mark-sheet", params={"section
                    ("attendance register", lambda: c.get("/register", params={"section": "11-A"}, headers=PA)),
                    ("remarks", lambda: c.put("/students/15005/remark", headers=PA, json={"exam_code": "QUARTERLY", "remark": "x"}))]:
     check(f"blocked from {what}", call().status_code == 403)
+
+# ------------------------------------------------------------------ metadatum super admin
+role = "super admin (metadatum)"
+r = c.post("/platform/login", json={"username": "metadatum", "password": "demo123"})
+check("signs in on the super admin page", r.status_code == 200, r.text)
+SA = {"Authorization": f"Bearer {r.json().get('token', '')}"}
+check("a school sign-in page doesn't take a super admin", c.post("/auth/login", json={"username": "metadatum",
+                                                                                     "password": "demo123"}).status_code == 401)
+P = login("correspondent")   # the principal's password was reset further up
+check("a correspondent can't open the console", c.get("/platform/schools", headers=P).status_code == 403)
+schools = c.get("/platform/schools", headers=SA).json()
+check("sees every school with sign-in counts", any(x["code"] == SCHOOL and x["signins"]["parent"] > 0 for x in schools), schools)
+for what, call in [("home page", lambda: c.get("/home", headers=SA)), ("students", lambda: c.get("/students", headers=SA)),
+                   ("a student's marks", lambda: c.get("/students/15005", headers=SA)),
+                   ("a report card", lambda: c.get("/students/15005/report", headers=SA)),
+                   ("analytics", lambda: c.get("/analytics", headers=SA)),
+                   ("attendance register", lambda: c.get("/register", params={"section": "11-A"}, headers=SA)),
+                   ("marks entry", lambda: c.get("/mark-sheet", params={"section": "11-A", "subject": "MATHS", "exam": "QUARTERLY"}, headers=SA)),
+                   ("Ask Dune", lambda: c.post("/ask", headers=SA, json={"question": "Who is below pass?"})),
+                   ("the school's own user list", lambda: c.get("/manage/users", headers=SA))]:
+    check(f"can't open {what}", call().status_code == 403)
+rows = c.get(f"/platform/schools/{SCHOOL}/signins", headers=SA).json()["signins"]
+check("sees the school's sign-ins without students' details", rows and "15005" not in str(rows), str(rows)[:200])
+code = f"check-{int(time.time()) % 100000}"
+r = c.post("/platform/schools", headers=SA, json={"code": code, "name": "Role Check Test School", "principal_name": "Mrs. Test Principal"})
+check("adds a school with a principal's sign-in slip", r.status_code == 200 and r.json()["slips"][0]["username"] == "principal", r.text)
+slip = r.json().get("slips", [{}])[0]
+check("two schools: signing in without the school code asks for it",
+      c.post("/auth/login", json={"username": "principal", "password": slip.get("password")}).status_code == 422)
+NP = login("principal", slip.get("password", ""), code)
+check("new principal signs in with the school code", bool(NP))
+check("new school sees none of the sample school's students", c.get("/students", headers=NP).json() == [])
+pid_new = next((u["id"] for u in c.get(f"/platform/schools/{code}/signins", headers=SA).json()["signins"]), 0)
+r = c.post(f"/platform/schools/{code}/signins/{pid_new}/reset-password", headers=SA)
+check("gives a principal a new password; the old sign-in stops", r.status_code == 200 and c.get("/me", headers=NP).status_code == 401)
+NP = login("principal", r.json()["slip"]["password"], code)
+c.patch(f"/platform/schools/{code}", headers=SA, json={"active": False})
+check("switches a whole school off", c.get("/me", headers=NP).status_code == 403 and
+      c.post("/auth/login", json={"username": "principal", "password": r.json()["slip"]["password"], "school": code}).status_code == 403)
+check("the other school carries on", c.get("/me", headers=login("correspondent")).status_code == 200)
+log = c.get("/platform/audit", params={"school": code}, headers=SA).json()
+check("change log shows who did what", {"school.created", "signin.reset", "school.off"} <= {e["action"] for e in log}, log[:3])
+mine = c.get("/manage/changes", headers=login("correspondent")).json()
+check("a school's change log holds only its own changes", all(e["school"] == SCHOOL for e in mine))
 
 # ------------------------------------------------------------------ summary
 fails = [r for r in results if not r[2]]

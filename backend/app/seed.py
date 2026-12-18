@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from . import dune_client as dune
 from .config import get_settings
 from .db import SessionLocal, create_all
-from .models import GuardianLink, User
+from .models import GuardianLink, PlatformAdmin, School, User
 from .scopes import meta
 from .security import hash_password
 
@@ -33,8 +33,16 @@ def seed() -> list[dict]:
     pw = hash_password(s.demo_password)
     made = []
     with SessionLocal() as db:
-        db.execute(delete(GuardianLink))
+        mine = select(User.id).where(User.tenant_id == s.tenant_id)
+        db.execute(delete(GuardianLink).where(GuardianLink.user_id.in_(mine)))
         db.execute(delete(User).where(User.tenant_id == s.tenant_id))
+        if db.get(School, s.tenant_id) is None:
+            db.add(School(code=s.tenant_id, name=s.school_name, created_by="demo seed"))
+        # A demo super admin, for the made-up demo only. A real install makes its first one with
+        # python -m app.platform_admin.
+        if not db.scalar(select(PlatformAdmin).where(PlatformAdmin.username == "metadatum")):
+            db.add(PlatformAdmin(username="metadatum", display_name="metadatum Super Admin", password_hash=pw))
+            made.append({"username": "metadatum", "role": "superadmin", "name": "metadatum Super Admin"})
         for username, name, title in ADMINS:
             db.add(User(tenant_id=s.tenant_id, username=username, password_hash=pw, role="admin",
                         display_name=name, title=title))

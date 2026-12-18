@@ -6,9 +6,11 @@ import { ExamPicker } from "../components/ExamPicker";
 import { Card, Delta, ErrorBox, Initials, Kpi, Loading, PageHead } from "../components/ui";
 import { metaBus, useMeta } from "../meta";
 import { useData } from "../useData";
+import { Change, ChangeTable } from "./Platform";
 
-type Tab = "teachers" | "classes" | "exams" | "signins";
-const TABS: [Tab, string][] = [["teachers", "Teachers"], ["classes", "Classes"], ["exams", "Exams"], ["signins", "Sign-ins"]];
+type Tab = "teachers" | "classes" | "exams" | "signins" | "changes";
+const TABS: [Tab, string][] = [["teachers", "Teachers"], ["classes", "Classes"], ["exams", "Exams"], ["signins", "Sign-ins"],
+  ["changes", "Change log"]];
 
 /** The principal's and correspondent's set-up page: who teaches what, exams, and who can sign in. */
 export default function SchoolPage() {
@@ -36,6 +38,7 @@ export default function SchoolPage() {
       {tab === "classes" && <ClassesTab s={s} reload={school.reload} />}
       {tab === "exams" && <ExamsTab />}
       {tab === "signins" && <SignInsTab reloadSchool={school.reload} />}
+      {tab === "changes" && <ChangesTab />}
     </>
   );
 }
@@ -429,5 +432,14 @@ function LinkModal({ user, onClose, onDone }: { user: UserRow; onClose: () => vo
         <div className="actions"><button className="btn" onClick={onClose}>Close</button></div>
       </div>
     </div>
+  );
+}
+
+function ChangesTab() {
+  const log = useData<Change[]>("/manage/changes");
+  return (
+    <Card title="Change log" sub="Who added, switched off or reset which sign-in, newest first. Changes made by metadatum show here too.">
+      {log.error ? <ErrorBox msg={log.error} /> : log.data ? <ChangeTable rows={log.data} /> : <Loading />}
+    </Card>
   );
 }

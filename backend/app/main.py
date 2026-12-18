@@ -20,9 +20,11 @@ from sqlalchemy.orm import Session
 from . import dune_client as dune
 from .config import get_settings
 from .db import create_all, get_db
-from .models import User
+from .models import School, User
 from .scopes import meta, school_name, scope_for, teacher_assignments
-from .security import check_password, current_user, make_token
+from .security import SCHOOL_OFF, check_password, current_user, make_token
+from .tenancy import TenantMiddleware, clean_code, set_tenant
+from .platform import router as platform_router
 from .manage import login_name
 from .manage import router as manage_router
 from .setup import router as setup_router
@@ -35,17 +37,20 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="dune_edu", version="0.1.0", lifespan=lifespan)
+app.add_middleware(TenantMiddleware)
 app.include_router(manage_router)
 app.include_router(setup_router)
+app.include_router(platform_router)
 
 
 # ------------------------------------------------------------------ auth
 class LoginBody(BaseModel):
     username: str
     password: str
+    school: str | None = None   # school code; only needed when this install serves several schools
 
 
-# Wrong tries, kept in memory: one school, one app process. A restart clears them, which is fine.
+# Wrong tries, kept in memory in this app process. A restart clears them, which is fine.
 _wrong: dict[str, deque] = defaultdict(deque)
 
 
@@ -60,21 +65,57 @@ def _paused(keys: list[str]) -> bool:
     return any(len(_wrong[k]) >= s.max_wrong_tries * (1 if k.startswith("u:") else 10) for k in keys)
 
 
+def _schools(db: Session) -> list[School]:
+    return list(db.scalars(select(School).where(School.active.is_(True)).order_by(School.code)).all())
+
+
 @app.get("/api/public")
-def public() -> dict:
-    """What the sign-in page shows before anyone signs in."""
-    return {"school": school_name(), "demo": get_settings().demo_accounts}
+def public(school: str | None = None, db: Session = Depends(get_db)) -> dict:
+    """What the sign-in page shows before anyone signs in. With several schools on one install, the page
+    asks for a school code; a code it already knows shows that school's name."""
+    live = _schools(db)
+    code = clean_code(school)
+    pick = next((x for x in live if x.code == code), None) if code else (live[0] if len(live) == 1 else None)
+    if pick:
+        set_tenant(pick.code)
+    name = school_name() if pick or not live else None
+    return {"school": name, "school_code": pick.code if pick else None, "multi_school": len(live) > 1,
+            "demo": get_settings().demo_accounts}
+
+
+def _login_school(name: str, code: str | None, db: Session) -> str:
+    """Which school this sign-in is for: the code typed, or the one school where this username exists."""
+    if code and code.strip():
+        c = clean_code(code)
+        sch = db.get(School, c) if c else None
+        if sch is None:
+            raise HTTPException(422, f"No school uses the code {code.strip()}. Check it with your school office.")
+        if not sch.active:
+            raise HTTPException(403, SCHOOL_OFF)
+        return sch.code
+    found = sorted(set(db.scalars(select(User.tenant_id).where(User.username == name)).all()))
+    if len(found) > 1:
+        raise HTTPException(422, "More than one school uses this app. Please type your school code too.")
+    if found:
+        return found[0]
+    live = _schools(db)
+    return live[0].code if len(live) == 1 else get_settings().tenant_id
 
 
 @app.post("/api/auth/login")
 def login(body: LoginBody, request: Request, db: Session = Depends(get_db)) -> dict:
     name = login_name(body.username)
-    keys = [f"u:{name}", f"ip:{request.client.host if request.client else '-'}"]
+    tenant = _login_school(name, body.school, db)
+    set_tenant(tenant)
+    keys = [f"u:{tenant}:{name}", f"ip:{request.client.host if request.client else '-'}"]
     s = get_settings()
     if _paused(keys):
         raise HTTPException(429, f"Too many wrong tries. Wait {s.lockout_minutes} minutes, or ask the school "
                                  "office for a new password.")
-    user = db.scalar(select(User).where(User.username == name))
+    user = db.scalar(select(User).where(User.tenant_id == tenant, User.username == name))
+    sch = db.get(School, tenant)
+    if sch is not None and not sch.active:
+        raise HTTPException(403, SCHOOL_OFF)
     if user is None or not user.active or not check_password(body.password, user.password_hash):
         now = time.monotonic()
         _wrong[keys[0]].append(now)
@@ -88,7 +129,7 @@ def login(body: LoginBody, request: Request, db: Session = Depends(get_db)) -> d
 
 def _me(user: User) -> dict:
     out = {"id": user.id, "username": user.username, "name": user.display_name, "role": user.role,
-           "title": user.title, "school": school_name(),
+           "title": user.title, "school": school_name(), "school_code": user.tenant_id,
            "must_change": user.must_change}
     if user.role == "teacher":
         out["assignments"] = teacher_assignments(user)
